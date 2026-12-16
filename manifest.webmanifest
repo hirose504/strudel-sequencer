@@ -1,6 +1,6 @@
 {
-  "name": "パッド＆シーケンサー",
-  "short_name": "パッド＆シーケンサー",
+  "name": "Strudel Sequencer",
+  "short_name": "Strudel Sequencer",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",
