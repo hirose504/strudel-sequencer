@@ -47,6 +47,23 @@ body.pad-active{overflow:hidden;}
 #tab-pad .dot{height:8px; border-radius:99px; background:#1c2436;}
 #tab-pad .dot.beat{background:#2c3a5c;}
 #tab-pad .dot.now{background:var(--accent); box-shadow:0 0 10px rgba(198,242,78,.8);}
+#tab-pad .dot.barstart{background:#41527a;}
+#tab-pad .bar-group{display:flex; gap:4px; align-items:center;}
+#tab-pad .bar-group .cap{font-size:12px; color:var(--muted);}
+#tab-pad button.bar-btn{min-height:40px; min-width:40px; padding:8px 0; font-weight:700;}
+#tab-pad button.bar-btn[aria-pressed="true"]{border-color:var(--accent); color:var(--accent); background:#1d2a16;}
+#tab-pad button#padEdit[aria-pressed="true"]{border-color:#ffb454; color:#ffb454; background:#2a1f10; font-weight:700;}
+#tab-pad .pad-picker{position:fixed; left:0; right:0; bottom:0; z-index:70;
+  background:#101623; border-top:1px solid var(--line);
+  padding:10px 12px calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 12px);
+  box-shadow:0 -12px 32px rgba(0,0,0,.55); max-height:62dvh; overflow:auto;}
+#tab-pad .pad-picker[hidden]{display:none;}
+#tab-pad .picker-head{display:flex; align-items:center; gap:8px; margin-bottom:8px;}
+#tab-pad .picker-title{font-size:14px; font-weight:700; flex:1; min-width:0;}
+#tab-pad .picker-group{font-size:11px; color:var(--muted); margin:10px 0 5px;}
+#tab-pad .picker-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(96px,1fr)); gap:6px;}
+#tab-pad .picker-grid button{min-height:44px; font-size:13px; padding:6px 8px;}
+#tab-pad .picker-grid button.current{border-color:var(--accent); color:var(--accent);}
 #tab-pad .pad-grid{flex:1; min-height:0;
     display:grid; grid-template-columns:repeat(4,1fr); grid-template-rows:repeat(4,1fr);
     gap:8px; touch-action:none;}
@@ -126,6 +143,9 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
 #tab-seq .layer-name{font-size:14px; font-weight:700; color:var(--lc); white-space:nowrap;}
 #tab-seq .layer-sub{font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; min-width:0;}
 #tab-seq .layer-toggle{min-height:32px; min-width:52px; padding:4px 10px; font-size:12px; font-weight:700; border-radius:99px;}
+#tab-seq .layer-del{min-height:32px; min-width:36px; padding:4px 8px; font-size:13px; border-radius:99px; color:var(--muted);}
+#tab-seq .add-layer-row select{flex:1 1 auto; min-width:0; min-height:44px; font-size:15px;}
+#tab-seq .add-layer-row button{flex:none; min-height:44px; font-weight:700;}
 #tab-seq .player-steps{display:grid; grid-template-columns:repeat(16,1fr); gap:3px;}
 #tab-seq .step-cell{min-height:42px; padding:0; border-radius:7px; font-size:9.5px; line-height:1;
     background:var(--panel); border:1px solid var(--line); color:var(--muted);
@@ -221,6 +241,12 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
     <button class="primary" id="padPlay">▶ ループ再生</button>
     <button id="padRecord" aria-pressed="false">● 録音: OFF</button>
     <button class="small" id="padQuantize" aria-pressed="true">クォンタイズ: ON</button>
+    <span class="bar-group" role="group" aria-label="ループの小節数">
+      <span class="cap">小節</span>
+      <button class="bar-btn" data-bars="1" aria-pressed="true" aria-label="1小節ループ">1</button>
+      <button class="bar-btn" data-bars="2" aria-pressed="false" aria-label="2小節ループ">2</button>
+      <button class="bar-btn" data-bars="4" aria-pressed="false" aria-label="4小節ループ">4</button>
+    </span>
   </div>
   <div class="controls">
     <label class="bpm-box">BPM
@@ -229,12 +255,20 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
     </label>
     <button class="small" id="padUndo">最後の1音を取り消す</button>
     <button class="small" id="padClear">全部消す</button>
+    <button class="small" id="padEdit" aria-pressed="false">音を替える</button>
   </div>
 
   <div class="steps" id="padSteps" aria-hidden="true"></div>
   <div class="pad-grid" id="padGrid" role="group" aria-label="4×4パッド"></div>
 
   <div class="status" id="padStatus" aria-live="polite">録音ONでループに重ねられる</div>
+  <div class="pad-picker" id="padPicker" hidden role="dialog" aria-label="パッドの音を選ぶ">
+    <div class="picker-head">
+      <span class="picker-title" id="pickerTitle">音を選ぶ</span>
+      <button class="small" id="pickerClose">✕ 閉じる</button>
+    </div>
+    <div id="pickerBody"></div>
+  </div>
 
   <div class="hints"><div class="row">
     <button id="padHintKick">四つ打ちを置く</button>
@@ -298,6 +332,12 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
 
   <div class="live-steps" id="liveSteps" aria-hidden="true"></div>
   <div id="playerGrid"></div>
+
+  <div class="row add-layer-row">
+    <span class="caption">レイヤー追加</span>
+    <select id="layerPalette" aria-label="追加する音源"></select>
+    <button id="addLayer">＋ 追加</button>
+  </div>
 
   <div class="meta">
     <span class="caption">実験</span>
@@ -476,12 +516,14 @@ function liveNote(tok,t,evDur,mods){
 function liveDrum(name,t,mods){
   var ac=liveBuses();
   var gain=Math.abs(mods.gain||0.8);
+  var speed=1;
   var input=liveChain(mods);
-  function env(peak,dur,attack){
+  function env(peak,dur,attack,when){
+    var tt=(when!=null)?when:t;
     var g=ac.createGain();
-    g.gain.setValueAtTime(0.0001,t);
-    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,peak),t+(attack||0.002));
-    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    g.gain.setValueAtTime(0.0001,tt);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,peak),tt+(attack||0.002));
+    g.gain.exponentialRampToValueAtTime(0.0001,tt+dur);
     g.connect(input);
     return g;
   }
@@ -520,6 +562,127 @@ function liveDrum(name,t,mods){
       o3.connect(env((i?0.18:0.3)*gain,0.07,0.001));
       o3.start(t); o3.stop(t+0.1);
     });
+  }else if(name==="cp"){
+    noise(0.4*gain,0.09,"bandpass",1300,1.4,t);
+    noise(0.45*gain,0.09,"bandpass",1300,1.4,t+0.018);
+    noise(0.5*gain,0.22,"bandpass",1200,1.2,t+0.036);
+  }else if(name==="motor"){
+    [[58,"sawtooth",0.34],[116,"square",0.16],[29,"sine",0.4]]
+      .forEach(function(spec){
+        var om=ac.createOscillator(); om.type=spec[1];
+        om.frequency.setValueAtTime(spec[0]*1.06,t);
+        om.frequency.exponentialRampToValueAtTime(spec[0]*0.94,t+0.4);
+        om.connect(env(spec[2]*gain,0.45,0.01));
+        om.start(t); om.stop(t+0.5);
+      });
+    noise(0.1*gain,0.4,"bandpass",320,1.2);
+  }else if(name==="servo"){
+    [[620,1500,0.22],[1240,3000,0.07]].forEach(function(spec){
+      var os=ac.createOscillator(); os.type="sine";
+      os.frequency.setValueAtTime(spec[0],t);
+      os.frequency.exponentialRampToValueAtTime(spec[1],t+0.16);
+      os.frequency.exponentialRampToValueAtTime(spec[1]*0.72,t+0.34);
+      os.connect(env(spec[2]*gain,0.38,0.012));
+      os.start(t); os.stop(t+0.42);
+    });
+  }else if(name==="clank"){
+    noise(0.32*gain,0.06,"bandpass",2600,1);
+    [[523,0.3,0.5],[1244,0.2,0.32],[2093,0.14,0.2],[3170,0.08,0.12]]
+      .forEach(function(spec){
+        var oc=ac.createOscillator(); oc.type="sine";
+        oc.frequency.value=spec[0];
+        oc.connect(env(spec[1]*gain,spec[2],0.001));
+        oc.start(t); oc.stop(t+spec[2]+0.05);
+      });
+  }else if(name==="steam"){
+    var src=ac.createBufferSource();
+    src.buffer=noiseBuf; src.loop=true;
+    var f=ac.createBiquadFilter();
+    f.type="bandpass"; f.Q.value=0.6;
+    f.frequency.setValueAtTime(5200,t);
+    f.frequency.exponentialRampToValueAtTime(2600,t+0.45);
+    var g=ac.createGain();
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,0.34*gain),t+0.07);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+0.5);
+    src.connect(f); f.connect(g); g.connect(input);
+    src.start(t); src.stop(t+0.55);
+  }else if(name==="gear"){
+    for(var gi=0;gi<4;gi++){
+      noise((0.34-gi*0.05)*gain,0.035,"bandpass",1700+gi*180,2.4,t+gi*0.07);
+      var og=ac.createOscillator(); og.type="triangle";
+      og.frequency.value=210-gi*18;
+      og.connect(env(0.16*gain,0.05,0.001,t+gi*0.07));
+      og.start(t+gi*0.07); og.stop(t+gi*0.07+0.07);
+    }
+  }else if(name==="hum"){
+    [[50,0.42],[100,0.26],[150,0.12],[200,0.06]].forEach(function(spec){
+      var oh2=ac.createOscillator(); oh2.type="sine";
+      oh2.frequency.value=spec[0];
+      oh2.connect(env(spec[1]*gain,0.85,0.03));
+      oh2.start(t); oh2.stop(t+0.9);
+    });
+    noise(0.05*gain,0.7,"lowpass",240,0.7);
+  }else if(name==="sonar"){
+    [[880,0.3,0],[880,0.13,0.28],[1320,0.08,0]].forEach(function(spec){
+      var op=ac.createOscillator(); op.type="sine";
+      op.frequency.value=spec[0]*speed;
+      op.connect(env(spec[1]*gain,0.7,0.004,t+spec[2]));
+      op.start(t+spec[2]); op.stop(t+spec[2]+0.75);
+    });
+  }else if(name==="laser"){
+    var ol=ac.createOscillator(); ol.type="sawtooth";
+    ol.frequency.setValueAtTime(2400*speed,t);
+    ol.frequency.exponentialRampToValueAtTime(180*speed,t+0.22);
+    ol.connect(env(0.2*gain,0.26,0.002));
+    ol.start(t); ol.stop(t+0.3);
+    var ol2=ac.createOscillator(); ol2.type="square";
+    ol2.frequency.setValueAtTime(4800*speed,t);
+    ol2.frequency.exponentialRampToValueAtTime(360*speed,t+0.22);
+    ol2.connect(env(0.05*gain,0.26,0.002));
+    ol2.start(t); ol2.stop(t+0.3);
+  }else if(name==="blip"){
+    [660,880,1320].forEach(function(f,i){
+      var ob=ac.createOscillator(); ob.type="square";
+      ob.frequency.value=f*speed;
+      ob.connect(env(0.13*gain,0.09,0.001,t+i*0.055));
+      ob.start(t+i*0.055); ob.stop(t+i*0.055+0.11);
+    });
+  }else if(name==="bell"){
+    [[1568,0.26,1.1],[2093,0.16,0.8],[2637,0.1,0.55],[3520,0.05,0.3]]
+      .forEach(function(spec){
+        var oe=ac.createOscillator(); oe.type="sine";
+        oe.frequency.value=spec[0]*speed;
+        oe.connect(env(spec[1]*gain,spec[2],0.002));
+        oe.start(t); oe.stop(t+spec[2]+0.05);
+      });
+  }else if(name==="wood"){
+    var ow=ac.createOscillator(); ow.type="sine";
+    ow.frequency.setValueAtTime(840*speed,t);
+    ow.frequency.exponentialRampToValueAtTime(620*speed,t+0.05);
+    ow.connect(env(0.42*gain,0.09,0.001));
+    ow.start(t); ow.stop(t+0.12);
+    noise(0.1*gain,0.025,"bandpass",2400*speed,2);
+  }else if(name==="shaker"){
+    for(var si=0;si<3;si++)
+      noise((0.3-si*0.07)*gain,0.045,"highpass",6500,0.7,t+si*0.05);
+  }else if(name==="rain"){
+    noise(0.16*gain,0.9,"lowpass",1800,0.5);
+    noise(0.08*gain,0.9,"bandpass",4200,0.6);
+  }else if(name==="sea"){
+    var src2=ac.createBufferSource();
+    src2.buffer=noiseBuf; src2.loop=true; src2.playbackRate.value=speed*0.7;
+    var f2=ac.createBiquadFilter();
+    f2.type="lowpass"; f2.Q.value=0.8;
+    f2.frequency.setValueAtTime(400,t);
+    f2.frequency.exponentialRampToValueAtTime(1400,t+0.45);
+    f2.frequency.exponentialRampToValueAtTime(350,t+1.1);
+    var g2=ac.createGain();
+    g2.gain.setValueAtTime(0.0001,t);
+    g2.gain.exponentialRampToValueAtTime(Math.max(0.0002,0.3*gain),t+0.45);
+    g2.gain.exponentialRampToValueAtTime(0.0001,t+1.15);
+    src2.connect(f2); f2.connect(g2); g2.connect(input);
+    src2.start(t); src2.stop(t+1.2);
   }
 }
 
@@ -542,7 +705,7 @@ var PAD_DEFS=[
   {name:"ハット",sub:"hh",kind:"drum",token:"hh",cls:"drum",color:"#4fd8e8",mods:{gain:0.4,hpf:6000}},
   {name:"開いたハット",sub:"oh",kind:"drum",token:"oh",cls:"drum",color:"#8ff0ff",mods:{gain:0.42}}
 ];
-var padState={playing:false,recording:false,quantize:true,bpm:132,
+var padState={playing:false,recording:false,quantize:true,bpm:132,bars:1,
   step:0,nextTime:0,timer:null,queue:[],hits:[],anchorTime:0,anchorPos:0,curStep:-1};
 var padEls=[],padDots=[],padCodeText="";
 var padPlayBtn=document.getElementById("padPlay");
@@ -574,40 +737,68 @@ function playPadSound(i,t){
   if(def.kind==="drum") liveDrum(def.token,t,def.mods);
   else liveNote(def.token,t,def.cls==="bass"?0.22:0.45,def.mods);
 }
+function padLoopSteps(){ return 16*padState.bars; }
 function currentPadPos(){
   var ac=ctx();
   var pos=padState.anchorPos+(ac.currentTime-padState.anchorTime)/padStepDur();
-  return ((pos%16)+16)%16;
+  var loop=padLoopSteps();
+  return ((pos%loop)+loop)%loop;
 }
 function paintPadCounts(){
+  var loop=padLoopSteps();
   PAD_DEFS.forEach(function(def,i){
-    var n=padState.hits.filter(function(h){ return h.pad===i; }).length;
+    var n=padState.hits.filter(function(h){
+      return h.pad===i&&h.step<loop;
+    }).length;
     padEls[i].querySelector(".pad-count").textContent=n?String(n):"";
   });
-  padPosEl.textContent="1小節ループ ・ BPM "+padState.bpm+
-    " ・ 録音 "+padState.hits.length+"音"+(padState.recording?" ・ ●録音中":"");
+  var held=padState.hits.filter(function(h){ return h.step>=loop; }).length;
+  padPosEl.textContent=padState.bars+"小節ループ ・ BPM "+padState.bpm+
+    " ・ 録音 "+padState.hits.length+"音"+
+    (held?"（保留"+held+"音）":"")+
+    (padState.recording?" ・ ●録音中":"");
 }
 function padPatternFor(i){
-  var toks=[];
-  for(var s=0;s<16;s++) toks.push("~");
+  /* one 16-token row per bar; hits outside the loop stay out of the code */
+  var bars=[];
+  for(var b=0;b<padState.bars;b++){
+    var toks=[];
+    for(var s=0;s<16;s++) toks.push("~");
+    bars.push(toks);
+  }
   padState.hits.forEach(function(h){
     if(h.pad!==i) return;
-    toks[((Math.round(h.step)%16)+16)%16]=PAD_DEFS[i].token;
+    var st=Math.round(h.step);
+    if(st<0||st>=padLoopSteps()) return;
+    bars[Math.floor(st/16)][st%16]=PAD_DEFS[i].token;
   });
-  return toks;
+  return bars;
 }
 function updatePadCode(){
-  var lines=["// パッドで録った1小節ループ（Dマイナー）","setcpm("+padState.bpm+"/4)",""];
+  var lines=["// パッドで録った"+padState.bars+"小節ループ（Dマイナー）","setcpm("+padState.bpm+"/4)",""];
   var any=false;
   var order=[12,13,14,15,8,9,10,11,4,5,6,7,0,1,2,3];
   order.forEach(function(i){
-    var toks=padPatternFor(i);
-    if(toks.every(function(t){ return t==="~"; })) return;
+    var bars=padPatternFor(i);
+    if(bars.every(function(toks){
+      return toks.every(function(t){ return t==="~"; });
+    })) return;
     any=true;
-    var def=PAD_DEFS[i], pat=toks.join(" ");
-    if(def.kind==="drum") lines.push("$: s(\""+pat+"\").gain("+(def.mods.gain||0.6)+")");
-    else if(def.cls==="bass") lines.push("$: note(\""+pat+"\").s(\"sawtooth\").lpf(650).gain(0.4)");
-    else lines.push("$: note(\""+pat+"\").s(\"triangle\").room(0.4).delay(0.2).gain(0.32)");
+    var def=PAD_DEFS[i];
+    var pat=padState.bars===1
+      ? bars[0].join(" ")
+      : "<"+bars.map(function(toks){
+          return "["+toks.join(" ")+"]";
+        }).join(" ")+">";
+    var fn=def.kind==="drum"?"s":"note";
+    var suffix=def.suffix||(def.kind==="drum"
+      ? ".gain("+(def.mods.gain||0.6)+")"
+      : def.cls==="bass"
+        ? '.s("sawtooth").lpf(650).gain(0.4)'
+        : '.s("triangle").room(0.4).delay(0.2).gain(0.32)');
+    lines.push((def.machine
+      ? "// "+def.name+"（合成音。Strudel標準サンプルに無いので差し替え前提）\n"
+      : "")+"$: "+fn+"(\""+pat+"\")"+suffix);
   });
   if(!any) lines.push("// まだ何も録れていない。録音ONでパッドを叩いてみて");
   padCodeText=lines.join("\n");
@@ -619,15 +810,119 @@ function hitPad(i){
   playPadSound(i,ac.currentTime+0.01);
   flashPad(i);
   if(padState.recording&&padState.playing){
-    var pos=currentPadPos();
-    var step=padState.quantize?((Math.round(pos)%16)+16)%16:Math.round(pos*100)/100;
+    var pos=currentPadPos(), loop=padLoopSteps();
+    var step=padState.quantize?((Math.round(pos)%loop)+loop)%loop:Math.round(pos*100)/100;
     padState.hits.push({pad:i,step:step});
     refreshPadUI();
-    setPadStatus(PAD_DEFS[i].name+"をステップ"+(Math.floor(step)+1)+"あたりに録ったよ（合計"+padState.hits.length+"音）","ok");
+    setPadStatus(PAD_DEFS[i].name+"を"+(Math.floor(step/16)+1)+"小節目ステップ"+(Math.floor(step%16)+1)+"あたりに録ったよ（合計"+padState.hits.length+"音）","ok");
   }else if(padState.recording&&!padState.playing){
     setPadStatus("録音するには、まずループ再生を押してね","err");
   }
 }
+/* sounds a pad can be swapped to (same shape as PAD_DEFS entries) */
+var PAD_LIBRARY=[
+  {group:"機械の駆動音",items:[
+    {name:"モーター",sub:"motor",kind:"drum",token:"motor",cls:"metal",color:"#ffb454",machine:true,mods:{gain:0.7},suffix:".gain(0.7)"},
+    {name:"サーボ",sub:"servo",kind:"drum",token:"servo",cls:"metal",color:"#ffb454",machine:true,mods:{gain:0.6,room:0.25},suffix:".room(0.25).gain(0.6)"},
+    {name:"金属ガチャン",sub:"clank",kind:"drum",token:"clank",cls:"metal",color:"#ffb454",machine:true,mods:{gain:0.65,room:0.3},suffix:".room(0.3).gain(0.65)"},
+    {name:"蒸気",sub:"steam",kind:"drum",token:"steam",cls:"metal",color:"#ffb454",machine:true,mods:{gain:0.55},suffix:".gain(0.55)"},
+    {name:"ギア",sub:"gear",kind:"drum",token:"gear",cls:"metal",color:"#ffb454",machine:true,mods:{gain:0.65},suffix:".gain(0.65)"},
+    {name:"工場のうなり",sub:"hum",kind:"drum",token:"hum",cls:"metal",color:"#ffb454",machine:true,mods:{gain:0.6},suffix:".gain(0.6)"}
+  ]},
+  {group:"楽しい合成音",items:[
+    {name:"ソナー",sub:"sonar",kind:"drum",token:"sonar",cls:"melody",color:"#7ee8fa",machine:true,mods:{gain:0.6,room:0.5,delay:0.3},suffix:".room(0.5).delay(0.3).gain(0.6)"},
+    {name:"レーザー",sub:"laser",kind:"drum",token:"laser",cls:"melody",color:"#ff7ad9",machine:true,mods:{gain:0.55},suffix:".gain(0.55)"},
+    {name:"ブリップ",sub:"blip",kind:"drum",token:"blip",cls:"melody",color:"#ff7ad9",machine:true,mods:{gain:0.55},suffix:".gain(0.55)"},
+    {name:"ベル",sub:"bell",kind:"drum",token:"bell",cls:"melody",color:"#ffd97a",machine:true,mods:{gain:0.55,room:0.5},suffix:".room(0.5).gain(0.55)"},
+    {name:"木魚",sub:"wood",kind:"drum",token:"wood",cls:"metal",color:"#ffd97a",machine:true,mods:{gain:0.65,room:0.2},suffix:".room(0.2).gain(0.65)"},
+    {name:"シェイカー",sub:"shaker",kind:"drum",token:"shaker",cls:"drum",color:"#ffd97a",machine:true,mods:{gain:0.5},suffix:".gain(0.5)"},
+    {name:"雨",sub:"rain",kind:"drum",token:"rain",cls:"melody",color:"#7ee8fa",machine:true,mods:{gain:0.5},suffix:".gain(0.5)"},
+    {name:"波",sub:"sea",kind:"drum",token:"sea",cls:"melody",color:"#7ee8fa",machine:true,mods:{gain:0.55},suffix:".gain(0.55)"}
+  ]},
+  {group:"ドラム",items:[
+    {name:"キック",sub:"bd",kind:"drum",token:"bd",cls:"drum",color:"#c6f24e",mods:{gain:0.85,shape:0.2},suffix:".gain(0.85)"},
+    {name:"クラップ",sub:"cp",kind:"drum",token:"cp",cls:"drum",color:"#ff7a9c",mods:{gain:0.5,room:0.25},suffix:".room(0.25).gain(0.5)"},
+    {name:"スネア",sub:"sd",kind:"drum",token:"sd",cls:"drum",color:"#ff7a9c",mods:{gain:0.55,room:0.25},suffix:".room(0.25).gain(0.55)"},
+    {name:"ハット",sub:"hh",kind:"drum",token:"hh",cls:"drum",color:"#4fd8e8",mods:{gain:0.4,hpf:6000},suffix:".gain(0.4)"},
+    {name:"開いたハット",sub:"oh",kind:"drum",token:"oh",cls:"drum",color:"#8ff0ff",mods:{gain:0.42},suffix:".gain(0.42)"},
+    {name:"金属音",sub:"rim",kind:"drum",token:"rim",cls:"metal",color:"#ffb454",mods:{gain:0.5,crush:6,room:0.3},suffix:".crush(6).room(0.3).gain(0.5)"}
+  ]},
+  {group:"音程あり",items:[
+    {name:"ベース D",sub:"d2",kind:"note",token:"d2",cls:"bass",color:"#ff9f43",mods:{wave:"sawtooth",gain:0.4,lpf:650,shape:0.15,release:0.12},suffix:'.s("sawtooth").lpf(650).gain(0.4)'},
+    {name:"ベース F",sub:"f2",kind:"note",token:"f2",cls:"bass",color:"#ff9f43",mods:{wave:"sawtooth",gain:0.4,lpf:650,shape:0.15,release:0.12},suffix:'.s("sawtooth").lpf(650).gain(0.4)'},
+    {name:"ベース A",sub:"a2",kind:"note",token:"a2",cls:"bass",color:"#ff9f43",mods:{wave:"sawtooth",gain:0.4,lpf:650,shape:0.15,release:0.12},suffix:'.s("sawtooth").lpf(650).gain(0.4)'},
+    {name:"サブベース",sub:"d1",kind:"note",token:"d1",cls:"bass",color:"#ff9f43",mods:{wave:"sine",gain:0.65,release:0.2},suffix:'.s("sine").gain(0.65)'},
+    {name:"メロディ d4",sub:"d4",kind:"note",token:"d4",cls:"melody",color:"#7ee8fa",mods:{wave:"triangle",gain:0.34,room:0.4,delay:0.2,release:0.3},suffix:'.s("triangle").room(0.4).delay(0.2).gain(0.34)'},
+    {name:"メロディ f4",sub:"f4",kind:"note",token:"f4",cls:"melody",color:"#7ee8fa",mods:{wave:"triangle",gain:0.34,room:0.4,delay:0.2,release:0.3},suffix:'.s("triangle").room(0.4).delay(0.2).gain(0.34)'},
+    {name:"メロディ a4",sub:"a4",kind:"note",token:"a4",cls:"melody",color:"#7ee8fa",mods:{wave:"triangle",gain:0.34,room:0.4,delay:0.2,release:0.3},suffix:'.s("triangle").room(0.4).delay(0.2).gain(0.34)'},
+    {name:"メロディ c5",sub:"c5",kind:"note",token:"c5",cls:"melody",color:"#4fd8e8",mods:{wave:"triangle",gain:0.32,room:0.45,delay:0.25,release:0.3},suffix:'.s("triangle").room(0.45).delay(0.25).gain(0.32)'},
+    {name:"8bit矩形波",sub:"square d4",kind:"note",token:"d4",cls:"melody",color:"#ff7ad9",mods:{wave:"square",gain:0.16,lpf:2400,release:0.08},suffix:'.s("square").lpf(2400).gain(0.16)'},
+    {name:"ピアノ",sub:"piano d4",kind:"note",token:"d4",cls:"melody",color:"#4fd8e8",mods:{wave:"triangle",gain:0.34,room:0.55,delay:0.3,release:0.5},suffix:'.s("piano").room(0.55).delay(0.3).gain(0.34)'},
+    {name:"声風シンセ",sub:"sine d4",kind:"note",token:"d4",cls:"melody",color:"#ff9ec4",mods:{wave:"sine",gain:0.2,release:0.8,room:0.7,delay:0.2},suffix:'.s("sine").release(0.8).room(0.7).gain(0.2)'}
+  ]}
+];
+var padEditMode=false, pickerPad=-1;
+function paintPadDef(i){
+  var def=PAD_DEFS[i], el=padEls[i];
+  if(!el) return;
+  el.className="pad "+def.cls;
+  el.style.setProperty("--pc",def.color);
+  el.setAttribute("aria-label",def.name+" パッド");
+  el.querySelector(".pad-name").textContent=def.name;
+  el.querySelector(".pad-sub").textContent=def.sub;
+}
+function openPadPicker(i){
+  pickerPad=i;
+  document.getElementById("pickerTitle").textContent=
+    "パッド「"+PAD_DEFS[i].name+"」の音を替える";
+  var body=document.getElementById("pickerBody");
+  body.innerHTML="";
+  PAD_LIBRARY.forEach(function(g){
+    var h=document.createElement("div");
+    h.className="picker-group";
+    h.textContent=g.group;
+    body.appendChild(h);
+    var grid=document.createElement("div");
+    grid.className="picker-grid";
+    g.items.forEach(function(item){
+      var b=document.createElement("button");
+      b.textContent=item.name;
+      if(PAD_DEFS[i].token===item.token&&PAD_DEFS[i].name===item.name)
+        b.className="current";
+      b.setAttribute("aria-label",item.name+" に替える（試聴つき）");
+      b.addEventListener("click",function(){
+        var copy={};
+        Object.keys(item).forEach(function(k){
+          copy[k]=(k==="mods")?Object.assign({},item.mods):item[k];
+        });
+        PAD_DEFS[i]=copy;
+        paintPadDef(i);
+        refreshPadUI();
+        var ac=ensurePadBus();
+        playPadSound(i,ac.currentTime+0.01);
+        flashPad(i);
+        closePadPicker();
+        setPadStatus("パッドの音を「"+item.name+"」に替えたよ。録ったループもこの音で鳴る","ok");
+      });
+      grid.appendChild(b);
+    });
+    body.appendChild(grid);
+  });
+  document.getElementById("padPicker").hidden=false;
+}
+function closePadPicker(){
+  document.getElementById("padPicker").hidden=true;
+  pickerPad=-1;
+}
+document.getElementById("pickerClose").addEventListener("click",closePadPicker);
+document.getElementById("padEdit").addEventListener("click",function(){
+  padEditMode=!padEditMode;
+  this.setAttribute("aria-pressed",padEditMode?"true":"false");
+  if(!padEditMode) closePadPicker();
+  setPadStatus(padEditMode
+    ? "音替えモード：替えたいパッドをタップしてね（長押しでも開く）"
+    : "音替えモードOFF。パッドを叩いて演奏できるよ","ok");
+});
 (function buildPads(){
   var grid=document.getElementById("padGrid");
   PAD_DEFS.forEach(function(def,i){
@@ -636,26 +931,68 @@ function hitPad(i){
     b.style.setProperty("--pc",def.color);
     b.setAttribute("aria-label",def.name+" パッド");
     b.innerHTML='<span class="pad-count"></span><span class="pad-name">'+def.name+'</span><span class="pad-sub">'+def.sub+'</span>';
-    b.addEventListener("pointerdown",function(e){ e.preventDefault(); hitPad(i); });
+    var pressTimer=null;
+    b.addEventListener("pointerdown",function(e){
+      e.preventDefault();
+      if(padEditMode){ openPadPicker(i); return; }
+      hitPad(i);
+      clearTimeout(pressTimer);
+      pressTimer=setTimeout(function(){ openPadPicker(i); },600);
+    });
+    ["pointerup","pointercancel","pointerleave"].forEach(function(ev){
+      b.addEventListener(ev,function(){ clearTimeout(pressTimer); });
+    });
     b.addEventListener("contextmenu",function(e){ e.preventDefault(); });
     b.addEventListener("keydown",function(e){
-      if(e.key==="Enter"||e.key===" "){ e.preventDefault(); hitPad(i); }
+      if(e.key==="Enter"||e.key===" "){
+        e.preventDefault();
+        if(padEditMode) openPadPicker(i); else hitPad(i);
+      }
     });
     grid.appendChild(b);
     padEls.push(b);
   });
+  buildPadDots();
+})();
+function buildPadDots(){
   var stepsEl=document.getElementById("padSteps");
-  for(var s=0;s<16;s++){
+  var loop=padLoopSteps();
+  stepsEl.innerHTML="";
+  stepsEl.style.gridTemplateColumns="repeat("+loop+",1fr)";
+  padDots=[];
+  for(var s=0;s<loop;s++){
     var d=document.createElement("div");
-    d.className="dot"+(s%4===0?" beat":"");
+    d.className="dot"+(s%16===0?" barstart":(s%4===0?" beat":""));
     stepsEl.appendChild(d);
     padDots.push(d);
   }
-})();
+}
+function setPadBars(n){
+  if(n===padState.bars) return;
+  if(padState.playing){
+    padState.anchorPos=currentPadPos()%(16*n);
+    padState.anchorTime=ctx().currentTime;
+  }
+  padState.bars=n;
+  padState.step=padState.step%padLoopSteps();
+  padState.queue=[]; padState.curStep=-1;
+  buildPadDots();
+  Array.prototype.forEach.call(
+    document.querySelectorAll("#tab-pad .bar-btn"),function(btn){
+      btn.setAttribute("aria-pressed",
+        parseInt(btn.getAttribute("data-bars"),10)===n?"true":"false");
+    });
+  refreshPadUI();
+  var held=padState.hits.filter(function(h){
+    return h.step>=padLoopSteps();
+  }).length;
+  setPadStatus(n+"小節ループにしたよ"+
+    (held?"。範囲外の"+held+"音は消さずに保留中。小節を戻すとまた鳴るよ":""),"ok");
+}
 function schedulePadStep(step,t){
   var dur=padStepDur();
   padState.hits.forEach(function(h){
-    if(Math.floor(h.step)%16!==step) return;
+    if(Math.floor(h.step)!==step) return;
     playPadSound(h.pad,t+(h.step-Math.floor(h.step))*dur);
   });
 }
@@ -665,7 +1002,7 @@ function padScheduler(){
     schedulePadStep(padState.step,padState.nextTime);
     padState.queue.push({step:padState.step,time:padState.nextTime});
     padState.nextTime+=padStepDur();
-    padState.step=(padState.step+1)%16;
+    padState.step=(padState.step+1)%padLoopSteps();
   }
 }
 function padDraw(){
@@ -676,7 +1013,7 @@ function padDraw(){
     padState.curStep=cur.step;
     padDots.forEach(function(d,i){ d.classList.toggle("now",i===cur.step); });
     padState.hits.forEach(function(h){
-      if(Math.floor(h.step)%16===cur.step) flashPad(h.pad);
+      if(Math.floor(h.step)===cur.step) flashPad(h.pad);
     });
   }
   requestAnimationFrame(padDraw);
@@ -747,10 +1084,16 @@ document.getElementById("padUndo").addEventListener("click",function(){
 function clearPads(){
   padState.hits=[];
   refreshPadUI();
-  setPadStatus("全部消したよ。まっさらな1小節からやり直せる","ok");
+  setPadStatus("全部消したよ。まっさらな"+padState.bars+"小節からやり直せる","ok");
 }
 document.getElementById("padClear").addEventListener("click",clearPads);
 document.getElementById("padHintClear").addEventListener("click",clearPads);
+Array.prototype.forEach.call(
+  document.querySelectorAll("#tab-pad .bar-btn"),function(btn){
+    btn.addEventListener("click",function(){
+      setPadBars(parseInt(btn.getAttribute("data-bars"),10));
+    });
+  });
 document.getElementById("padHintKick").addEventListener("click",function(){
   [0,4,8,12].forEach(function(s){
     if(!padState.hits.some(function(h){ return h.pad===12&&Math.round(h.step)===s; }))
@@ -895,7 +1238,9 @@ function hat(t, open){
 /* ---------- 09 live coding player ---------- */
 /* live-player-core:start */
 var NOTE_BASE={c:0,d:2,e:4,f:5,g:7,a:9,b:11};
-var DRUM_NAMES={bd:1,cp:1,sd:1,hh:1,oh:1,rim:1};
+var DRUM_NAMES={bd:1,cp:1,sd:1,hh:1,oh:1,rim:1,
+  motor:1,servo:1,clank:1,steam:1,gear:1,hum:1,
+  sonar:1,laser:1,blip:1,bell:1,wood:1,shaker:1,rain:1,sea:1};
 var WAVE_NAMES={sine:1,square:1,sawtooth:1,triangle:1,supersaw:1,piano:1};
 function LiveError(msg){ this.message=msg; }
 function clampNum(v,lo,hi){ return Math.max(lo,Math.min(hi,v)); }
@@ -1185,7 +1530,7 @@ function parseProgram(code){
         if(noteToMidi(tok)==null)
           throw new LiveError("音名「"+tok+"」が読めないよ（c4、eb3、f#4 の形で書いてね）");
       }else if(!DRUM_NAMES[tok]){
-        var msg="「"+tok+"」は対応していないドラムなので無視するよ（bd cp sd hh oh rim）";
+        var msg="「"+tok+"」は対応していないドラムなので無視するよ（bd cp sd hh oh rim motor servo clank steam gear hum sonar laser blip bell wood shaker rain sea）";
         if(warnings.indexOf(msg)<0) warnings.push(msg);
       }
     });
@@ -1315,11 +1660,12 @@ function liveDrum(name,t,mods,cycle,frac){
   var gain=Math.abs(resolveMod(mods.gain,cycle,frac,0.8));
   var speed=clampNum(resolveMod(mods.speed,cycle,frac,1),0.25,4);
   var input=liveChain(mods,cycle,frac);
-  function env(peak,dur,attack){
+  function env(peak,dur,attack,when){
+    var tt=(when!=null)?when:t;
     var g=ac.createGain();
-    g.gain.setValueAtTime(0.0001,t);
-    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,peak),t+(attack||0.002));
-    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    g.gain.setValueAtTime(0.0001,tt);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,peak),tt+(attack||0.002));
+    g.gain.exponentialRampToValueAtTime(0.0001,tt+dur);
     g.connect(input);
     return g;
   }
@@ -1364,6 +1710,130 @@ function liveDrum(name,t,mods,cycle,frac){
       o3.connect(env((i?0.18:0.3)*gain,0.07,0.001));
       o3.start(t); o3.stop(t+0.1);
     });
+  }else if(name==="motor"){
+    /* モーターの唸り: low saw + sub, slight pitch sag */
+    [[58*speed,"sawtooth",0.34],[116*speed,"square",0.16],
+     [29*speed,"sine",0.4]].forEach(function(spec){
+      var om=ac.createOscillator(); om.type=spec[1];
+      om.frequency.setValueAtTime(spec[0]*1.06,t);
+      om.frequency.exponentialRampToValueAtTime(spec[0]*0.94,t+0.4);
+      om.connect(env(spec[2]*gain,0.45,0.01));
+      om.start(t); om.stop(t+0.5);
+    });
+    noise(0.1*gain,0.4,"bandpass",320*speed,1.2);
+  }else if(name==="servo"){
+    /* サーボのウィーン: pitch sweep up and settle */
+    [[620,1500,0.22],[1240,3000,0.07]].forEach(function(spec){
+      var os=ac.createOscillator(); os.type="sine";
+      os.frequency.setValueAtTime(spec[0]*speed,t);
+      os.frequency.exponentialRampToValueAtTime(spec[1]*speed,t+0.16);
+      os.frequency.exponentialRampToValueAtTime(spec[1]*0.72*speed,t+0.34);
+      os.connect(env(spec[2]*gain,0.38,0.012));
+      os.start(t); os.stop(t+0.42);
+    });
+  }else if(name==="clank"){
+    /* 金属のガチャン: inharmonic partials + noise burst */
+    noise(0.32*gain,0.06,"bandpass",2600*speed,1);
+    [[523,0.3,0.5],[1244,0.2,0.32],[2093,0.14,0.2],[3170,0.08,0.12]]
+      .forEach(function(spec){
+        var oc=ac.createOscillator(); oc.type="sine";
+        oc.frequency.value=spec[0]*speed;
+        oc.connect(env(spec[1]*gain,spec[2],0.001));
+        oc.start(t); oc.stop(t+spec[2]+0.05);
+      });
+  }else if(name==="steam"){
+    /* 蒸気のシュー: filtered noise swell */
+    var src=ac.createBufferSource();
+    src.buffer=noiseBuf; src.loop=true; src.playbackRate.value=speed;
+    var f=ac.createBiquadFilter();
+    f.type="bandpass"; f.Q.value=0.6;
+    f.frequency.setValueAtTime(5200,t);
+    f.frequency.exponentialRampToValueAtTime(2600,t+0.45);
+    var g=ac.createGain();
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,0.34*gain),t+0.07);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+0.5);
+    src.connect(f); f.connect(g); g.connect(input);
+    src.start(t); src.stop(t+0.55);
+  }else if(name==="gear"){
+    /* ギアのカタカタ: four ratchet clicks */
+    for(var gi=0;gi<4;gi++){
+      noise((0.34-gi*0.05)*gain,0.035,"bandpass",
+        (1700+gi*180)*speed,2.4,t+gi*0.07);
+      var og=ac.createOscillator(); og.type="triangle";
+      og.frequency.value=(210-gi*18)*speed;
+      og.connect(env(0.16*gain,0.05,0.001,t+gi*0.07));
+      og.start(t+gi*0.07); og.stop(t+gi*0.07+0.07);
+    }
+  }else if(name==="hum"){
+    /* 工場の低いうなり: mains hum harmonics, long tail */
+    [[50,0.42],[100,0.26],[150,0.12],[200,0.06]].forEach(function(spec){
+      var oh2=ac.createOscillator(); oh2.type="sine";
+      oh2.frequency.value=spec[0]*speed;
+      oh2.connect(env(spec[1]*gain,0.85,0.03));
+      oh2.start(t); oh2.stop(t+0.9);
+    });
+    noise(0.05*gain,0.7,"lowpass",240,0.7);
+  }else if(name==="sonar"){
+    [[880,0.3,0],[880,0.13,0.28],[1320,0.08,0]].forEach(function(spec){
+      var op=ac.createOscillator(); op.type="sine";
+      op.frequency.value=spec[0]*speed;
+      op.connect(env(spec[1]*gain,0.7,0.004,t+spec[2]));
+      op.start(t+spec[2]); op.stop(t+spec[2]+0.75);
+    });
+  }else if(name==="laser"){
+    var ol=ac.createOscillator(); ol.type="sawtooth";
+    ol.frequency.setValueAtTime(2400*speed,t);
+    ol.frequency.exponentialRampToValueAtTime(180*speed,t+0.22);
+    ol.connect(env(0.2*gain,0.26,0.002));
+    ol.start(t); ol.stop(t+0.3);
+    var ol2=ac.createOscillator(); ol2.type="square";
+    ol2.frequency.setValueAtTime(4800*speed,t);
+    ol2.frequency.exponentialRampToValueAtTime(360*speed,t+0.22);
+    ol2.connect(env(0.05*gain,0.26,0.002));
+    ol2.start(t); ol2.stop(t+0.3);
+  }else if(name==="blip"){
+    [660,880,1320].forEach(function(f,i){
+      var ob=ac.createOscillator(); ob.type="square";
+      ob.frequency.value=f*speed;
+      ob.connect(env(0.13*gain,0.09,0.001,t+i*0.055));
+      ob.start(t+i*0.055); ob.stop(t+i*0.055+0.11);
+    });
+  }else if(name==="bell"){
+    [[1568,0.26,1.1],[2093,0.16,0.8],[2637,0.1,0.55],[3520,0.05,0.3]]
+      .forEach(function(spec){
+        var oe=ac.createOscillator(); oe.type="sine";
+        oe.frequency.value=spec[0]*speed;
+        oe.connect(env(spec[1]*gain,spec[2],0.002));
+        oe.start(t); oe.stop(t+spec[2]+0.05);
+      });
+  }else if(name==="wood"){
+    var ow=ac.createOscillator(); ow.type="sine";
+    ow.frequency.setValueAtTime(840*speed,t);
+    ow.frequency.exponentialRampToValueAtTime(620*speed,t+0.05);
+    ow.connect(env(0.42*gain,0.09,0.001));
+    ow.start(t); ow.stop(t+0.12);
+    noise(0.1*gain,0.025,"bandpass",2400*speed,2);
+  }else if(name==="shaker"){
+    for(var si=0;si<3;si++)
+      noise((0.3-si*0.07)*gain,0.045,"highpass",6500,0.7,t+si*0.05);
+  }else if(name==="rain"){
+    noise(0.16*gain,0.9,"lowpass",1800,0.5);
+    noise(0.08*gain,0.9,"bandpass",4200,0.6);
+  }else if(name==="sea"){
+    var src2=ac.createBufferSource();
+    src2.buffer=noiseBuf; src2.loop=true; src2.playbackRate.value=speed*0.7;
+    var f2=ac.createBiquadFilter();
+    f2.type="lowpass"; f2.Q.value=0.8;
+    f2.frequency.setValueAtTime(400,t);
+    f2.frequency.exponentialRampToValueAtTime(1400,t+0.45);
+    f2.frequency.exponentialRampToValueAtTime(350,t+1.1);
+    var g2=ac.createGain();
+    g2.gain.setValueAtTime(0.0001,t);
+    g2.gain.exponentialRampToValueAtTime(Math.max(0.0002,0.3*gain),t+0.45);
+    g2.gain.exponentialRampToValueAtTime(0.0001,t+1.15);
+    src2.connect(f2); f2.connect(g2); g2.connect(input);
+    src2.start(t); src2.stop(t+1.2);
   }
 }
 
@@ -1480,6 +1950,11 @@ function layerColor(label){
   if(label.indexOf("オープンハット")===0) return "#8ff0ff";
   if(label.indexOf("ハイハット")===0) return "#4fd8e8";
   if(label.indexOf("金属音")===0) return "#ffb454";
+  if(/^(モーター|サーボ|金属ガチャン|蒸気|ギア|工場のうなり)/.test(label))
+    return "#ffb454";
+  if(/^(ソナー|波|雨)/.test(label)) return "#7ee8fa";
+  if(/^(レーザー|8bit|ブリップ)/.test(label)) return "#ff7ad9";
+  if(/^(ベル|木魚|シェイカー)/.test(label)) return "#ffd97a";
   if(label.indexOf("ベース")>=0) return "#ff9f43";
   if(label.indexOf("スタブ")===0) return "#ff7a9c";
   if(label.indexOf("コード")===0||label.indexOf("パッド")===0) return "#b79cff";
@@ -1611,7 +2086,7 @@ function addCell(layer,bar,step){
   var cell=near
     ? {tokens:near.tokens.slice(),
        dur:(layer.kind==="drum")?1:clampNum(near.dur,1,8)}
-    : {tokens:[layer.kind==="drum"?"bd":"c4"],dur:1};
+    : {tokens:[layer.defaultToken||(layer.kind==="drum"?"bd":"c4")],dur:1};
   layer.cells[bar][step]=cell;
   return cell;
 }
@@ -1915,9 +2390,15 @@ function renderGrid(){
       updateCode();
       setPlayerStatus(layer.label+" "+(layer.enabled?"ON":"OFF"),"ok");
     });
+    var del=document.createElement("button");
+    del.className="layer-del";
+    del.textContent="✕";
+    del.setAttribute("aria-label",layer.label+" レイヤーを削除する");
+    del.addEventListener("click",function(){ deleteLayer(li); });
     head.appendChild(name);
     head.appendChild(sub);
     head.appendChild(toggle);
+    head.appendChild(del);
     var steps=document.createElement("div");
     steps.className="player-steps";
     cellEls[li]=[];
@@ -2203,7 +2684,8 @@ function updateCode(){
     var suffix=stripSlowFast(layer.suffix)
       .replace(/\s+/g," ").replace(/\s+\./g,".").trim();
     if(suffix && suffix[0]!==".") suffix=" "+suffix;
-    lines.push("// "+layer.label);
+    lines.push("// "+layer.label+
+      (layer.machine?"（機械音は合成音。Strudel標準サンプルに無いので差し替え前提）":""));
     lines.push((layer.enabled?"":"// ")+"$: "+fn+"(\""+
       layerPattern(layer)+"\")"+suffix);
   });
@@ -2233,6 +2715,154 @@ function renderHints(){
     box.appendChild(btn);
   });
 }
+/* ---------- layer palette: machine sounds, drums, pitched layers ---------- */
+var LAYER_PALETTE=[
+  {group:"機械の駆動音",items:[
+    {label:"モーター",sub:"motor・唸り",kind:"drum",token:"motor",machine:true,
+     mods:{gain:0.7},suffix:".gain(0.7)"},
+    {label:"サーボ",sub:"servo・ウィーン",kind:"drum",token:"servo",machine:true,
+     mods:{gain:0.6,room:0.25},suffix:".room(0.25).gain(0.6)"},
+    {label:"金属ガチャン",sub:"clank",kind:"drum",token:"clank",machine:true,
+     mods:{gain:0.65,room:0.3},suffix:".room(0.3).gain(0.65)"},
+    {label:"蒸気",sub:"steam・シュー",kind:"drum",token:"steam",machine:true,
+     mods:{gain:0.55},suffix:".gain(0.55)"},
+    {label:"ギア",sub:"gear・カタカタ",kind:"drum",token:"gear",machine:true,
+     mods:{gain:0.65},suffix:".gain(0.65)"},
+    {label:"工場のうなり",sub:"hum・低音",kind:"drum",token:"hum",machine:true,
+     mods:{gain:0.6},suffix:".gain(0.6)"}
+  ]},
+  {group:"楽しい合成音",items:[
+    {label:"ソナー",sub:"sonar・ピンポン",kind:"drum",token:"sonar",machine:true,
+     mods:{gain:0.6,room:0.5,delay:0.3},suffix:".room(0.5).delay(0.3).gain(0.6)"},
+    {label:"レーザー",sub:"laser・ピューン",kind:"drum",token:"laser",machine:true,
+     mods:{gain:0.55},suffix:".gain(0.55)"},
+    {label:"ブリップ",sub:"blip・8bit",kind:"drum",token:"blip",machine:true,
+     mods:{gain:0.55},suffix:".gain(0.55)"},
+    {label:"ベル",sub:"bell・チーン",kind:"drum",token:"bell",machine:true,
+     mods:{gain:0.55,room:0.5},suffix:".room(0.5).gain(0.55)"},
+    {label:"木魚",sub:"wood・ポク",kind:"drum",token:"wood",machine:true,
+     mods:{gain:0.65,room:0.2},suffix:".room(0.2).gain(0.65)"},
+    {label:"シェイカー",sub:"shaker・シャカ",kind:"drum",token:"shaker",machine:true,
+     mods:{gain:0.5},suffix:".gain(0.5)"},
+    {label:"雨",sub:"rain・ザー",kind:"drum",token:"rain",machine:true,
+     mods:{gain:0.5},suffix:".gain(0.5)"},
+    {label:"波",sub:"sea・ザザーン",kind:"drum",token:"sea",machine:true,
+     mods:{gain:0.55},suffix:".gain(0.55)"}
+  ]},
+  {group:"ドラム",items:[
+    {label:"キック",sub:"bd",kind:"drum",token:"bd",
+     mods:{gain:0.85},suffix:".gain(0.85)"},
+    {label:"クラップ",sub:"cp",kind:"drum",token:"cp",
+     mods:{gain:0.45,room:0.25},suffix:".room(0.25).gain(0.45)"},
+    {label:"スネア",sub:"sd",kind:"drum",token:"sd",
+     mods:{gain:0.55,room:0.2},suffix:".room(0.2).gain(0.55)"},
+    {label:"ハイハット",sub:"hh",kind:"drum",token:"hh",
+     mods:{gain:0.25},suffix:".gain(0.25)"},
+    {label:"オープンハット",sub:"oh",kind:"drum",token:"oh",
+     mods:{gain:0.3},suffix:".gain(0.3)"},
+    {label:"金属音",sub:"rim",kind:"drum",token:"rim",
+     mods:{gain:0.45,crush:6,room:0.3},suffix:".crush(6).room(0.3).gain(0.45)"}
+  ]},
+  {group:"音程あり",items:[
+    {label:"ベース",sub:"sawtooth・d2",kind:"note",token:"d2",
+     mods:{wave:"sawtooth",gain:0.4,lpf:650},
+     suffix:'.s("sawtooth").lpf(650).gain(0.4)'},
+    {label:"メロディ",sub:"triangle・d4",kind:"note",token:"d4",
+     mods:{wave:"triangle",gain:0.3,room:0.4,delay:0.2},
+     suffix:'.s("triangle").room(0.4).delay(0.2).gain(0.3)'},
+    {label:"ピアノ",sub:"piano・d4",kind:"note",token:"d4",
+     mods:{wave:"piano",gain:0.34,room:0.55,delay:0.3},
+     suffix:'.s("piano").room(0.55).delay(0.3).gain(0.34)'},
+    {label:"コード",sub:"triangle・d3",kind:"note",token:"d3",
+     mods:{wave:"triangle",gain:0.22,attack:0.05,release:0.8,room:0.5},
+     suffix:'.s("triangle").attack(0.05).release(0.8).room(0.5).gain(0.22)'},
+    {label:"パッド",sub:"supersaw・d3",kind:"note",token:"d3",
+     mods:{wave:"supersaw",gain:0.16,lpf:1200,attack:0.4,release:1.2,room:0.8},
+     suffix:'.s("supersaw").lpf(1200).attack(0.4).release(1.2).room(0.8).gain(0.16)'},
+    {label:"サブベース",sub:"sine・d1",kind:"note",token:"d1",
+     mods:{wave:"sine",gain:0.65,release:0.2},
+     suffix:'.s("sine").gain(0.65)'},
+    {label:"8bit矩形波",sub:"square・d4",kind:"note",token:"d4",
+     mods:{wave:"square",gain:0.16,lpf:2400,release:0.08},
+     suffix:'.s("square").lpf(2400).gain(0.16)'},
+    {label:"声風シンセ",sub:"sine・d4",kind:"note",token:"d4",
+     mods:{wave:"sine",gain:0.16,attack:0.2,release:0.8,room:0.7},
+     suffix:'.s("sine").attack(0.2).release(0.8).room(0.7).gain(0.16)'}
+  ]}
+];
+var paletteFlat=[];
+(function buildPalette(){
+  var sel=document.getElementById("layerPalette");
+  LAYER_PALETTE.forEach(function(g){
+    var og=document.createElement("optgroup");
+    og.label=g.group;
+    g.items.forEach(function(item){
+      var opt=document.createElement("option");
+      opt.value=String(paletteFlat.length);
+      opt.textContent=item.label+"（"+item.sub+"）";
+      og.appendChild(opt);
+      paletteFlat.push(item);
+      sel.appendChild(og);
+    });
+  });
+})();
+function uniqueLayerLabel(base){
+  var names=live.state.layers.map(function(l){ return l.label; });
+  if(names.indexOf(base)<0) return base;
+  for(var i=2;;i++) if(names.indexOf(base+i)<0) return base+i;
+}
+function addLayerFromPalette(){
+  var item=paletteFlat[parseInt(
+    document.getElementById("layerPalette").value,10)];
+  if(!item) return;
+  var cells=[];
+  for(var b=0;b<4;b++){
+    var row=[];
+    for(var s=0;s<16;s++) row.push(null);
+    cells.push(row);
+  }
+  var label=uniqueLayerLabel(item.label);
+  var mods={};
+  Object.keys(item.mods).forEach(function(k){ mods[k]=item.mods[k]; });
+  live.state.layers.push({
+    label:label, sub:item.sub, kind:item.kind, mods:mods,
+    suffix:item.suffix, cells:cells, enabled:true,
+    color:layerColor(label), defaultToken:item.token,
+    machine:!!item.machine
+  });
+  renderGrid();
+  updateCode();
+  if(live.editMode==="play")
+    populateRecLayers(recLayer()?recLayer().label:null,false);
+  setPlayerStatus(label+" レイヤーを追加したよ。マスをタップして音を置いてね","ok");
+  var rows=playerGridEl.querySelectorAll(".layer-row");
+  if(rows.length) rows[rows.length-1].scrollIntoView(
+    {block:"nearest",behavior:"smooth"});
+}
+function deleteLayer(li){
+  var layers=live.state.layers;
+  if(layers.length<=1){
+    setPlayerStatus("最後の1レイヤーは消せないよ","err");
+    return;
+  }
+  var removed=layers[li];
+  var keepRecLabel=(recLayer()&&recLayer()!==removed)
+    ? recLayer().label : null;
+  stopAllHeld();
+  layers.splice(li,1);
+  live.undoStack=[]; live.lastWrite=null; updateUndoBtn();
+  if(live.selected){
+    if(live.selected.li===li) clearSelection();
+    else if(live.selected.li>li) live.selected.li--;
+  }
+  renderGrid();
+  updateCode();
+  if(live.editMode==="play") populateRecLayers(keepRecLabel,false);
+  setPlayerStatus(removed.label+" レイヤーを削除したよ（リセットで戻る）","ok");
+}
+document.getElementById("addLayer").addEventListener(
+  "click",addLayerFromPalette);
+
 function loadPreset(idx,statusMsg){
   live.presetIdx=idx;
   clearSelection();
