@@ -181,6 +181,18 @@ body.dragging #tab-seq .step-cell{cursor:grabbing;}
     font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px;
     line-height:1.55; white-space:pre-wrap; word-break:break-all; color:#c9d4ea;
     -webkit-user-select:text; user-select:text;}
+#tab-seq .prog-row select{flex:1 1 130px; min-height:44px; font-size:14px;}
+#tab-seq .prog-row #progPattern,#tab-seq .prog-row #progTarget{flex:0 1 112px;}
+#tab-seq .prog-row button{flex:none; min-height:44px; font-weight:700;}
+#tab-seq .chord-picker{position:fixed; left:0; right:0; bottom:0; z-index:50;
+    background:#101623; border-top:1px solid var(--line);
+    padding:8px 10px calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 10px);
+    box-shadow:0 -12px 32px rgba(0,0,0,.55);}
+#tab-seq .chord-picker[hidden]{display:none;}
+#tab-seq .chord-grid{display:grid; grid-template-columns:repeat(5,1fr); gap:6px;}
+#tab-seq .chord-btn{min-height:52px; padding:4px 2px; font-size:15px; font-weight:700; line-height:1.15;}
+#tab-seq .chord-btn small{display:block; font-size:10px; font-weight:400; color:var(--muted);}
+#tab-seq .chord-btn.current{border-color:var(--accent); color:var(--accent); background:#1d2a16;}
 #tab-seq .pitch-editor,#tab-seq .play-panel{position:fixed; left:0; right:0; bottom:0; z-index:50;
     background:#101623; border-top:1px solid var(--line);
     padding:8px 10px calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 10px);
@@ -341,6 +353,22 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
     <button id="addLayer">＋ 追加</button>
   </div>
 
+  <div class="row prog-row">
+    <span class="caption">コード進行</span>
+    <select id="progSelect" aria-label="コード進行プリセット"></select>
+    <select id="progPattern" aria-label="配置パターン">
+      <option value="head">頭で1回</option>
+      <option value="half">1・3拍</option>
+      <option value="quarter">4つ打ち</option>
+      <option value="stab">裏拍スタブ</option>
+    </select>
+    <select id="progTarget" aria-label="配置先">
+      <option value="auto">和音レイヤーへ</option>
+      <option value="new">新規レイヤーへ</option>
+    </select>
+    <button id="applyProg">配置</button>
+  </div>
+
   <div class="meta">
     <span class="caption">実験</span>
     <span class="live-status" id="playerStatus" aria-live="polite"></span>
@@ -372,6 +400,20 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
       <button class="pitch-close" id="pitchClose" aria-label="鍵盤を閉じる">✕</button>
     </div>
     <div class="piano" id="pianoKbd" role="group" aria-label="ピアノ鍵盤"></div>
+  </div>
+</div>
+
+<div class="chord-picker" id="chordPicker" hidden>
+  <div class="pitch-inner">
+    <div class="pitch-head">
+      <span class="pitch-title" id="chordTitle"></span>
+      <span class="pitch-current" id="chordCurrent"></span>
+      <span class="pitch-scale" id="chordScaleLabel"></span>
+      <span class="spacer"></span>
+      <button class="pitch-close" id="chordClear">消す</button>
+      <button class="pitch-close" id="chordClose" aria-label="和音ピッカーを閉じる">✕</button>
+    </div>
+    <div class="chord-grid" id="chordGrid" role="group" aria-label="和音を選ぶ"></div>
   </div>
 </div>
 
@@ -1986,6 +2028,7 @@ function layerColor(label){
   if(/^(ベル|木魚|シェイカー)/.test(label)) return "#ffd97a";
   if(label.indexOf("ベース")>=0) return "#ff9f43";
   if(label.indexOf("スタブ")===0) return "#ff7a9c";
+  if(label.indexOf("和音")>=0) return "#b79cff";
   if(label.indexOf("コード")===0||label.indexOf("パッド")===0) return "#b79cff";
   if(label.indexOf("ピアノ")===0) return "#4fd8e8";
   if(label.indexOf("声風")===0) return "#ff9ec4";
@@ -2141,10 +2184,12 @@ function buildState(presetIdx){
     var sub=(layer.kind==="drum")
       ? firstTok
       : ((layer.mods.wave||"triangle")+"・"+firstTok);
+    var isChord=(label==="コード"||label==="パッド");
     return {
       label:label, sub:sub, kind:layer.kind, mods:layer.mods,
       suffix:layer.suffix||"", cells:cells, enabled:true,
-      color:layerColor(label)
+      color:layerColor(label), chord:isChord,
+      chordDur:isChord?16:undefined
     };
   });
   return {bpm:Math.round(prog.cps*240), layers:layers};
@@ -2164,10 +2209,17 @@ function nearestCell(layer,bar,step){
 function addCell(layer,bar,step){
   if(layer.cells[bar][step]) return layer.cells[bar][step];
   var near=nearestCell(layer,bar,step);
-  var cell=near
-    ? {tokens:near.tokens.slice(),
-       dur:(layer.kind==="drum")?1:clampNum(near.dur,1,8)}
-    : {tokens:[layer.defaultToken||(layer.kind==="drum"?"bd":"c4")],dur:1};
+  var cell;
+  if(near){
+    cell={tokens:near.tokens.slice(),
+       dur:(layer.kind==="drum")?1:clampNum(near.dur,1,16)};
+    if(near.chord) cell.chord=near.chord;
+  }else if(layer.chord){
+    var scale=PRESET_SCALES[live.presetIdx]||PRESET_SCALES[0];
+    cell=chordCell(scale.tonic,"m",layer.chordDur||8);
+  }else{
+    cell={tokens:[layer.defaultToken||(layer.kind==="drum"?"bd":"c4")],dur:1};
+  }
   layer.cells[bar][step]=cell;
   return cell;
 }
@@ -2271,6 +2323,89 @@ var PRESET_HINTS=[
   ]
 ];
 
+/* ---------- chords: names, voicings, diatonic picker, progressions ---------- */
+var CHORD_ROOT_NAMES=["C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B"];
+var CHORD_INTERVALS={"":[0,4,7],"m":[0,3,7],"dim":[0,3,6],
+  "7":[0,4,7,10],"maj7":[0,4,7,11],"m7":[0,3,7,10],"m7b5":[0,3,6,10]};
+function chordDisplayName(rootPc,quality){
+  return CHORD_ROOT_NAMES[((rootPc%12)+12)%12]+
+    (quality==="m7b5"?"m7\u266d5":quality);
+}
+function chordTokens(rootPc,quality){
+  /* root voiced in the D3..C#4 register so chords sit under a melody */
+  var root=50+(((rootPc-2)%12)+12)%12;
+  return (CHORD_INTERVALS[quality]||CHORD_INTERVALS[""]).map(function(iv){
+    return flatNoteName(root+iv);
+  });
+}
+function chordCell(rootPc,quality,dur){
+  return {tokens:chordTokens(rootPc,quality),dur:dur||8,
+          chord:chordDisplayName(rootPc,quality)};
+}
+/* recognise a chord from note tokens (for preset chord cells / transposes) */
+function chordNameFromTokens(tokens){
+  if(!tokens||tokens.length<3) return null;
+  var pcs={};
+  tokens.forEach(function(t){
+    var m=noteToMidi(t);
+    if(m!=null) pcs[((m%12)+12)%12]=1;
+  });
+  var list=Object.keys(pcs).map(Number);
+  if(list.length<3) return null;
+  var qualities=["","m","dim","7","maj7","m7","m7b5"];
+  for(var r=0;r<list.length;r++){
+    var root=list[r];
+    var ivs=list.map(function(pc){ return ((pc-root)%12+12)%12; })
+      .sort(function(a,b){ return a-b; }).join(",");
+    for(var q=0;q<qualities.length;q++){
+      if(CHORD_INTERVALS[qualities[q]].join(",")===ivs)
+        return chordDisplayName(root,qualities[q]);
+    }
+  }
+  return null;
+}
+function cellChordName(cell){
+  if(!cell) return null;
+  return cell.chord||chordNameFromTokens(cell.tokens);
+}
+/* diatonic chords of the preset's natural minor + harmonic-minor V / V7 */
+function diatonicChords(scale){
+  var t=scale.tonic;
+  return [
+    {deg:"i",root:t,q:"m"},{deg:"ii\u00b0",root:t+2,q:"dim"},
+    {deg:"III",root:t+3,q:""},{deg:"iv",root:t+5,q:"m"},
+    {deg:"v",root:t+7,q:"m"},{deg:"VI",root:t+8,q:""},
+    {deg:"VII",root:t+10,q:""},{deg:"V",root:t+7,q:""},
+    {deg:"V7",root:t+7,q:"7"},{deg:"i7",root:t,q:"m7"}
+  ].map(function(c){
+    c.root=((c.root%12)+12)%12;
+    c.name=chordDisplayName(c.root,c.q);
+    return c;
+  });
+}
+var CHORD_PROGRESSIONS=[
+  {name:"王道 Am\u2013F\u2013C\u2013G",
+   chords:[[9,"m"],[5,""],[0,""],[7,""]]},
+  {name:"Dマイナー Dm\u2013Bb\u2013F\u2013C",
+   chords:[[2,"m"],[10,""],[5,""],[0,""]]},
+  {name:"荘厳 Cm\u2013Ab\u2013Eb\u2013Bb",
+   chords:[[0,"m"],[8,""],[3,""],[10,""]]},
+  {name:"テクノ Dm\u2013Gm\u2013A\u2013Dm",
+   chords:[[2,"m"],[7,"m"],[9,""],[2,"m"]]},
+  {name:"アンダルシア Am\u2013G\u2013F\u2013E",
+   chords:[[9,"m"],[7,""],[5,""],[4,""]]},
+  {name:"I\u2013V\u2013vi\u2013IV C\u2013G\u2013Am\u2013F",
+   chords:[[0,""],[7,""],[9,"m"],[5,""]]},
+  {name:"マイナー下降 Dm\u2013C\u2013Bb\u2013A",
+   chords:[[2,"m"],[0,""],[10,""],[9,""]]}
+];
+var PROG_PATTERNS={
+  head:{steps:[0],dur:16},
+  half:{steps:[0,8],dur:8},
+  quarter:{steps:[0,4,8,12],dur:4},
+  stab:{steps:[2,6,10,14],dur:2}
+};
+
 /* pitch editing: scale per preset (tonic pitch-class + semitone steps) */
 var PRESET_SCALES=[
   {name:"Dマイナー",tonic:2,steps:[0,2,3,5,7,8,10]},
@@ -2292,6 +2427,7 @@ function selectedCell(){
 }
 function clearSelection(){
   live.selected=null;
+  if(typeof closeChordPicker==="function") closeChordPicker();
   var ed=document.getElementById("pitchEditor");
   if(ed) ed.hidden=true;
   document.body.classList.remove("kbd-open");
@@ -2383,6 +2519,8 @@ function transposeSelected(delta){
   }
   pushHistory();
   sel.cell.tokens=moved.map(flatNoteName);
+  var newName=chordNameFromTokens(sel.cell.tokens);
+  if(newName) sel.cell.chord=newName; else delete sel.cell.chord;
   renderGrid();
   updateCode();
   refreshPitchEditor();
@@ -2395,6 +2533,7 @@ function setEditMode(mode){
   document.getElementById("modePitch").setAttribute("aria-pressed",mode==="pitch"?"true":"false");
   document.getElementById("modePlay").setAttribute("aria-pressed",mode==="play"?"true":"false");
   if(mode!=="pitch") clearSelection();
+  if(mode==="play") closeChordPicker();
   if(mode==="play") showPlayPanel();
   else hidePlayPanel();
   renderGrid();
@@ -2405,6 +2544,7 @@ function handlePitchTap(layer,li,bar,step){
     setPlayerStatus(layer.label+"：音程なし","err");
     return;
   }
+  if(layer.chord){ openChordPicker(layer,li,bar,step); return; }
   /* empty cell stays empty until a piano key is pressed */
   var cell=layer.cells[bar][step];
   live.selected={li:li,bar:bar,step:step};
@@ -2418,15 +2558,21 @@ function handlePitchTap(layer,li,bar,step){
 }
 function cellText(layer,cell){
   if(!cell||layer.kind==="drum") return "";
+  var name=cellChordName(cell);
+  if(name) return name;
   return cell.tokens[0]+(cell.tokens.length>1?"+":"");
 }
 function cellAria(layer,bar,step,cell){
   var where=layer.label+" "+(bar+1)+"小節目 "+(step+1)+"ステップ目";
+  var name=cell?cellChordName(cell):null;
   return cell
-    ? where+": "+cell.tokens.join(",")+"（ドラッグで移動）"
+    ? where+": "+(name?name+"（":"")+cell.tokens.join(",")+
+      (name?"）":"")+"（ドラッグで移動）"
     : where+": 空き"+(layer.kind==="drum"
         ? "（タップで音を足す）"
-        : "（タップで鍵盤から音を置く）");
+        : layer.chord
+          ? "（タップで和音を選ぶ）"
+          : "（タップで鍵盤から音を置く）");
 }
 function paintBarTabs(){
   barTabEls.forEach(function(tab,i){
@@ -2502,9 +2648,11 @@ function renderGrid(){
         btn.addEventListener("click",function(){
           if(Date.now()<suppressClickUntil) return;
           var cur=layer.cells[bar][s];
+          if(layer.chord&&live.editMode!=="play")
+            openChordPicker(layer,li,bar,s);
           /* empty pitched cell: open the keyboard in any mode
              (except keyboard-performance mode, which has its own) */
-          if(live.editMode==="pitch"||
+          else if(live.editMode==="pitch"||
              (live.editMode==="toggle"&&layer.kind!=="drum"&&!cur))
             handlePitchTap(layer,li,bar,s);
           else toggleCell(layer,bar,s,btn);
@@ -2528,12 +2676,22 @@ function restoreLiveBuses(){
   });
   return ac;
 }
+function cellMods(layer,cell){
+  /* chords: soften per-note gain so 3-4 notes do not pile up */
+  if(layer.kind==="drum"||!cell||cell.tokens.length<2) return layer.mods;
+  var mods={}, base=resolveMod(layer.mods.gain,0,0,0.35);
+  Object.keys(layer.mods).forEach(function(k){ mods[k]=layer.mods[k]; });
+  mods.gain=base/Math.sqrt(cell.tokens.length);
+  return mods;
+}
 function previewCell(layer,cell,bar,step){
   var ac=restoreLiveBuses();
   var t=ac.currentTime+0.02;
+  var mods=cellMods(layer,cell);
   cell.tokens.forEach(function(tok){
-    if(layer.kind==="drum") liveDrum(tok,t,layer.mods,bar,step/16);
-    else liveNote(tok,t,0.4,layer.mods,bar,step/16);
+    if(layer.kind==="drum") liveDrum(tok,t,mods,bar,step/16);
+    else liveNote(tok,t,Math.max(0.4,(cell.dur||1)*60/live.bpm/4),
+      mods,bar,step/16);
   });
 }
 function toggleCell(layer,bar,step,btn){
@@ -2651,9 +2809,10 @@ function updateDrag(e){
       destBtn.classList.add("swap");
   }
   /* ghost follows the finger, showing the (possibly transposed) note */
-  var label=(st.layer.kind==="drum")
-    ? st.cell.tokens.join(",")
-    : transposedTokens(st.cell,st.delta).join(",");
+  var ghostToks=(st.layer.kind==="drum")
+    ? st.cell.tokens : transposedTokens(st.cell,st.delta);
+  var ghostName=chordNameFromTokens(ghostToks);
+  var label=ghostName||ghostToks.join(",");
   if(st.targetBar!==st.bar)
     label+=" → "+(st.targetBar+1)+"小節 "+(st.targetStep+1);
   dragGhostEl.textContent=label;
@@ -2698,6 +2857,9 @@ function finishDrag(e,cancelled){
       : st.cell.tokens.slice(),
     dur:st.cell.dur
   };
+  var movedName=chordNameFromTokens(moved.tokens);
+  if(movedName) moved.chord=movedName;
+  else if(!st.delta&&st.cell.chord) moved.chord=st.cell.chord;
   var dest=st.layer.cells[st.targetBar][st.targetStep];
   pushHistory();
   st.layer.cells[st.targetBar][st.targetStep]=moved;
@@ -2851,6 +3013,20 @@ var LAYER_PALETTE=[
     {label:"金属音",sub:"rim",kind:"drum",token:"rim",
      mods:{gain:0.45,crush:6,room:0.3},suffix:".crush(6).room(0.3).gain(0.45)"}
   ]},
+  {group:"和音",items:[
+    {label:"パッド和音",sub:"supersaw・長く伸びる",kind:"note",token:"d3",
+     chord:true,chordDur:16,
+     mods:{wave:"supersaw",gain:0.15,lpf:1200,attack:0.35,release:1.2,room:0.8},
+     suffix:'.s("supersaw").lpf(1200).attack(0.35).release(1.2).room(0.8).gain(0.15)'},
+    {label:"ピアノ和音",sub:"piano",kind:"note",token:"d3",
+     chord:true,chordDur:8,
+     mods:{wave:"piano",gain:0.27,room:0.55,delay:0.2},
+     suffix:'.s("piano").room(0.55).delay(0.2).gain(0.27)'},
+    {label:"スタブ和音",sub:"square・短く刺す",kind:"note",token:"d3",
+     chord:true,chordDur:2,
+     mods:{wave:"square",gain:0.17,lpf:1800,release:0.15,room:0.35,crush:8},
+     suffix:'.s("square").crush(8).room(0.35).gain(0.17)'}
+  ]},
   {group:"音程あり",items:[
     {label:"ベース",sub:"sawtooth・d2",kind:"note",token:"d2",
      mods:{wave:"sawtooth",gain:0.4,lpf:650},
@@ -2917,13 +3093,15 @@ function addLayerFromPalette(){
     label:label, sub:item.sub, kind:item.kind, mods:mods,
     suffix:item.suffix, cells:cells, enabled:true,
     color:layerColor(label), defaultToken:item.token,
-    machine:!!item.machine
+    machine:!!item.machine, chord:!!item.chord,
+    chordDur:item.chordDur
   });
   renderGrid();
   updateCode();
   if(live.editMode==="play")
     populateRecLayers(recLayer()?recLayer().label:null,false);
-  setPlayerStatus(label+" レイヤーを追加したよ。マスをタップして音を置いてね","ok");
+  setPlayerStatus(label+" レイヤーを追加したよ。"+
+    (item.chord?"マスをタップして和音を選んでね":"マスをタップして音を置いてね"),"ok");
   var rows=playerGridEl.querySelectorAll(".layer-row");
   if(rows.length) rows[rows.length-1].scrollIntoView(
     {block:"nearest",behavior:"smooth"});
@@ -2939,6 +3117,7 @@ function deleteLayer(li){
   var keepRecLabel=(recLayer()&&recLayer()!==removed)
     ? recLayer().label : null;
   stopAllHeld();
+  closeChordPicker();
   layers.splice(li,1);
   live.undoStack=[]; live.lastWrite=null; updateUndoBtn();
   if(live.selected){
@@ -2952,6 +3131,142 @@ function deleteLayer(li){
 }
 document.getElementById("addLayer").addEventListener(
   "click",addLayerFromPalette);
+
+/* ---------- chord picker: tap a chord-layer cell, pick a diatonic chord ---------- */
+var chordPick=null; /* {li,bar,step} */
+function closeChordPicker(){
+  chordPick=null;
+  var el=document.getElementById("chordPicker");
+  if(el) el.hidden=true;
+}
+function openChordPicker(layer,li,bar,step){
+  if(live.follow) setFollow(false);
+  clearSelection();
+  chordPick={li:li,bar:bar,step:step};
+  var scale=PRESET_SCALES[live.presetIdx]||PRESET_SCALES[0];
+  var cell=layer.cells[bar][step];
+  var curName=cell?cellChordName(cell):null;
+  document.getElementById("chordTitle").textContent=
+    layer.label+" "+(bar+1)+"-"+(step+1);
+  document.getElementById("chordCurrent").textContent=
+    curName||(cell?cell.tokens.join(" "):"空き");
+  document.getElementById("chordScaleLabel").textContent=scale.name+"の和音";
+  document.getElementById("chordClear").disabled=!cell;
+  var grid=document.getElementById("chordGrid");
+  grid.innerHTML="";
+  diatonicChords(scale).forEach(function(c){
+    var b=document.createElement("button");
+    b.className="chord-btn"+(c.name===curName?" current":"");
+    b.innerHTML=c.name+"<small>"+c.deg+"</small>";
+    b.setAttribute("aria-label","和音 "+c.name+" を置く");
+    b.addEventListener("click",function(){ placeChord(c); });
+    grid.appendChild(b);
+  });
+  document.getElementById("chordPicker").hidden=false;
+  if(cell&&!live.playing) previewCell(layer,cell,bar,step);
+}
+function placeChord(c){
+  if(!chordPick) return;
+  var layer=live.state.layers[chordPick.li];
+  if(!layer) return;
+  var bar=chordPick.bar, step=chordPick.step;
+  var prev=layer.cells[bar][step];
+  pushHistory();
+  var cell=chordCell(c.root,c.q,prev?prev.dur:(layer.chordDur||8));
+  layer.cells[bar][step]=cell;
+  layer.enabled=true;
+  renderGrid();
+  updateCode();
+  setPlayerStatus(layer.label+" + "+c.name+"（"+cell.tokens.join(",")+"）","ok");
+  openChordPicker(layer,chordPick.li,bar,step);
+}
+document.getElementById("chordClose").addEventListener("click",closeChordPicker);
+document.getElementById("chordClear").addEventListener("click",function(){
+  if(!chordPick) return;
+  var layer=live.state.layers[chordPick.li];
+  if(!layer||!layer.cells[chordPick.bar][chordPick.step]) return;
+  pushHistory();
+  layer.cells[chordPick.bar][chordPick.step]=null;
+  renderGrid();
+  updateCode();
+  setPlayerStatus(layer.label+" −","ok");
+  openChordPicker(layer,chordPick.li,chordPick.bar,chordPick.step);
+});
+
+/* ---------- chord progression presets: fill 4 bars, one chord per bar ---------- */
+function makeChordLayer(){
+  var item=null;
+  paletteFlat.forEach(function(it){
+    if(it.label==="パッド和音") item=it;
+  });
+  var cells=[];
+  for(var b=0;b<4;b++){
+    var row=[];
+    for(var s2=0;s2<16;s2++) row.push(null);
+    cells.push(row);
+  }
+  var mods={};
+  Object.keys(item.mods).forEach(function(k){ mods[k]=item.mods[k]; });
+  var label=uniqueLayerLabel(item.label);
+  var layer={
+    label:label, sub:item.sub, kind:item.kind, mods:mods,
+    suffix:item.suffix, cells:cells, enabled:true,
+    color:layerColor(label), defaultToken:item.token,
+    chord:true, chordDur:item.chordDur
+  };
+  live.state.layers.push(layer);
+  return layer;
+}
+function applyProgression(){
+  var prog=CHORD_PROGRESSIONS[parseInt(
+    document.getElementById("progSelect").value,10)];
+  if(!prog) return;
+  var pattern=PROG_PATTERNS[
+    document.getElementById("progPattern").value]||PROG_PATTERNS.head;
+  var targetMode=document.getElementById("progTarget").value;
+  pushHistory();
+  var layer=null;
+  if(targetMode!=="new"){
+    /* newest chord layer wins, so a just-added one receives the progression */
+    live.state.layers.forEach(function(l){ if(l.chord) layer=l; });
+  }
+  if(!layer) layer=makeChordLayer();
+  for(var b=0;b<4;b++){
+    for(var s2=0;s2<16;s2++) layer.cells[b][s2]=null;
+    var c=prog.chords[b%prog.chords.length];
+    pattern.steps.forEach(function(step){
+      layer.cells[b][step]=chordCell(c[0],c[1],pattern.dur);
+    });
+  }
+  layer.enabled=true;
+  closeChordPicker();
+  renderGrid();
+  updateCode();
+  if(live.editMode==="play")
+    populateRecLayers(recLayer()?recLayer().label:null,false);
+  var names=prog.chords.map(function(c){
+    return chordDisplayName(c[0],c[1]);
+  }).join("–");
+  setPlayerStatus(names+" を "+layer.label+" に配置したよ（↩ 戻すで取消）","ok");
+  var li=live.state.layers.indexOf(layer);
+  var rows=playerGridEl.querySelectorAll(".layer-row");
+  if(rows[li]) rows[li].scrollIntoView({block:"nearest",behavior:"smooth"});
+  if(!live.playing){
+    var first=layer.cells[0][pattern.steps[0]];
+    if(first) previewCell(layer,first,0,pattern.steps[0]);
+  }
+}
+(function buildProgSelect(){
+  var sel=document.getElementById("progSelect");
+  CHORD_PROGRESSIONS.forEach(function(prog,i){
+    var opt=document.createElement("option");
+    opt.value=String(i);
+    opt.textContent=prog.name;
+    sel.appendChild(opt);
+  });
+  document.getElementById("applyProg").addEventListener(
+    "click",applyProgression);
+})();
 
 function loadPreset(idx,statusMsg){
   clearHistory();
@@ -2985,11 +3300,12 @@ function schedulePlayerStep(bar,step,totalBar,t){
     if(!layer.enabled) return;
     var cell=layer.cells[bar][step];
     if(!cell) return;
+    var mods=cellMods(layer,cell);
     cell.tokens.forEach(function(tok){
       if(layer.kind==="drum")
-        liveDrum(tok,t,layer.mods,totalBar,step/16);
+        liveDrum(tok,t,mods,totalBar,step/16);
       else
-        liveNote(tok,t,cell.dur*stepDur,layer.mods,totalBar,step/16);
+        liveNote(tok,t,cell.dur*stepDur,mods,totalBar,step/16);
     });
   });
 }
@@ -3257,7 +3573,10 @@ function heldNoteOn(midi,layer){
   }};
 }
 function copyCell(cell){
-  return cell?{tokens:cell.tokens.slice(),dur:cell.dur}:null;
+  if(!cell) return null;
+  var c={tokens:cell.tokens.slice(),dur:cell.dur};
+  if(cell.chord) c.chord=cell.chord;
+  return c;
 }
 function pushUndo(entry){
   live.undoStack.push(entry);
@@ -3310,6 +3629,8 @@ function recordNote(midi,t){
     pushHistory();
     pushUndo({type:"cell",li:li,bar:q.bar,step:q.step,prev:copyCell(prev)});
     prev.tokens.push(name);
+    var recName=chordNameFromTokens(prev.tokens);
+    if(recName) prev.chord=recName; else delete prev.chord;
   }else{
     pushHistory();
     pushUndo({type:"cell",li:li,bar:q.bar,step:q.step,prev:copyCell(prev)});
