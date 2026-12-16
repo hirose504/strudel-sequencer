@@ -732,11 +732,20 @@ function flashPad(i){
   clearTimeout(el._flashTimer);
   el._flashTimer=setTimeout(function(){ el.classList.remove("hit"); },190);
 }
-function playPadSound(i,t){
-  var def=PAD_DEFS[i];
+function clonePadDef(def){
+  var copy={};
+  Object.keys(def).forEach(function(k){
+    copy[k]=(k==="mods")?Object.assign({},def.mods):def[k];
+  });
+  return copy;
+}
+/* a recorded hit keeps the sound the pad had when it was recorded */
+function hitDef(h){ return h.def||PAD_DEFS[h.pad]; }
+function playDefSound(def,t){
   if(def.kind==="drum") liveDrum(def.token,t,def.mods);
   else liveNote(def.token,t,def.cls==="bass"?0.22:0.45,def.mods);
 }
+function playPadSound(i,t){ playDefSound(PAD_DEFS[i],t); }
 function padLoopSteps(){ return 16*padState.bars; }
 function currentPadPos(){
   var ac=ctx();
@@ -758,8 +767,12 @@ function paintPadCounts(){
     (held?"（保留"+held+"音）":"")+
     (padState.recording?" ・ ●録音中":"");
 }
-function padPatternFor(i){
-  /* one 16-token row per bar; hits outside the loop stay out of the code */
+function padSoundKey(def){
+  return def.kind+"|"+def.token+"|"+def.name+"|"+(def.suffix||"");
+}
+function padPatternFor(i,key){
+  /* one 16-token row per bar, for one recorded sound of this pad;
+     hits outside the loop stay out of the code */
   var bars=[];
   for(var b=0;b<padState.bars;b++){
     var toks=[];
@@ -768,9 +781,11 @@ function padPatternFor(i){
   }
   padState.hits.forEach(function(h){
     if(h.pad!==i) return;
+    var def=hitDef(h);
+    if(padSoundKey(def)!==key) return;
     var st=Math.round(h.step);
     if(st<0||st>=padLoopSteps()) return;
-    bars[Math.floor(st/16)][st%16]=PAD_DEFS[i].token;
+    bars[Math.floor(st/16)][st%16]=def.token;
   });
   return bars;
 }
@@ -779,12 +794,20 @@ function updatePadCode(){
   var any=false;
   var order=[12,13,14,15,8,9,10,11,4,5,6,7,0,1,2,3];
   order.forEach(function(i){
-    var bars=padPatternFor(i);
+    /* one code line per sound recorded on this pad, in record order */
+    var groups=[], seen={};
+    padState.hits.forEach(function(h){
+      if(h.pad!==i) return;
+      var def=hitDef(h), key=padSoundKey(def);
+      if(!seen[key]){ seen[key]=1; groups.push({key:key,def:def}); }
+    });
+    groups.forEach(function(group){
+    var bars=padPatternFor(i,group.key);
     if(bars.every(function(toks){
       return toks.every(function(t){ return t==="~"; });
     })) return;
     any=true;
-    var def=PAD_DEFS[i];
+    var def=group.def;
     var pat=padState.bars===1
       ? bars[0].join(" ")
       : "<"+bars.map(function(toks){
@@ -799,6 +822,7 @@ function updatePadCode(){
     lines.push((def.machine
       ? "// "+def.name+"（合成音。Strudel標準サンプルに無いので差し替え前提）\n"
       : "")+"$: "+fn+"(\""+pat+"\")"+suffix);
+    });
   });
   if(!any) lines.push("// まだ何も録れていない。録音ONでパッドを叩いてみて");
   padCodeText=lines.join("\n");
@@ -812,7 +836,7 @@ function hitPad(i){
   if(padState.recording&&padState.playing){
     var pos=currentPadPos(), loop=padLoopSteps();
     var step=padState.quantize?((Math.round(pos)%loop)+loop)%loop:Math.round(pos*100)/100;
-    padState.hits.push({pad:i,step:step});
+    padState.hits.push({pad:i,step:step,def:clonePadDef(PAD_DEFS[i])});
     refreshPadUI();
     setPadStatus(PAD_DEFS[i].name+"を"+(Math.floor(step/16)+1)+"小節目ステップ"+(Math.floor(step%16)+1)+"あたりに録ったよ（合計"+padState.hits.length+"音）","ok");
   }else if(padState.recording&&!padState.playing){
@@ -902,7 +926,7 @@ function openPadPicker(i){
         playPadSound(i,ac.currentTime+0.01);
         flashPad(i);
         closePadPicker();
-        setPadStatus("パッドの音を「"+item.name+"」に替えたよ。録ったループもこの音で鳴る","ok");
+        setPadStatus("パッドの音を「"+item.name+"」に替えたよ。録ったループの音はそのまま、これから録る分が新しい音になる","ok");
       });
       grid.appendChild(b);
     });
@@ -993,7 +1017,7 @@ function schedulePadStep(step,t){
   var dur=padStepDur();
   padState.hits.forEach(function(h){
     if(Math.floor(h.step)!==step) return;
-    playPadSound(h.pad,t+(h.step-Math.floor(h.step))*dur);
+    playDefSound(hitDef(h),t+(h.step-Math.floor(h.step))*dur);
   });
 }
 function padScheduler(){
@@ -1079,7 +1103,7 @@ document.getElementById("padBpm").addEventListener("input",function(){
 document.getElementById("padUndo").addEventListener("click",function(){
   var h=padState.hits.pop();
   refreshPadUI();
-  setPadStatus(h?"最後の1音（"+PAD_DEFS[h.pad].name+"）を取り消したよ":"取り消す音がないよ",h?"ok":"err");
+  setPadStatus(h?"最後の1音（"+hitDef(h).name+"）を取り消したよ":"取り消す音がないよ",h?"ok":"err");
 });
 function clearPads(){
   padState.hits=[];
@@ -1096,12 +1120,15 @@ Array.prototype.forEach.call(
   });
 document.getElementById("padHintKick").addEventListener("click",function(){
   [0,4,8,12].forEach(function(s){
-    if(!padState.hits.some(function(h){ return h.pad===12&&Math.round(h.step)===s; }))
-      padState.hits.push({pad:12,step:s});
+    if(!padState.hits.some(function(h){
+      return h.pad===12&&Math.round(h.step)===s&&
+        hitDef(h).token===PAD_DEFS[12].token;
+    }))
+      padState.hits.push({pad:12,step:s,def:clonePadDef(PAD_DEFS[12])});
   });
   refreshPadUI();
   if(!padState.playing) startPadLoop();
-  setPadStatus("キックの四つ打ちを置いたよ。次はハットやベースを重ねてみて","ok");
+  setPadStatus(PAD_DEFS[12].name+"の四つ打ちを置いたよ。次はハットやベースを重ねてみて","ok");
 });
 document.getElementById("padHintRecord").addEventListener("click",function(){
   if(!padState.recording) padRecordBtn.click();
