@@ -298,6 +298,8 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
       <option value="4">荘厳な最終ボス</option>
       <option value="5">深海ミニマル</option>
     </select>
+    <button id="seqUndo" aria-label="編集を元に戻す" disabled>↩ 戻す</button>
+    <button id="seqRedo" aria-label="戻した編集をやり直す" disabled>↪ 進む</button>
     <button id="playerReset">リセット</button>
   </div>
 
@@ -2021,6 +2023,58 @@ var live={
 var cellEls=[]; /* [layer][step] buttons for the editing bar */
 var playerCodeText="";
 
+/* ---------- undo / redo: layer-state snapshots (max 50) ---------- */
+var seqHistory=[], seqFuture=[];
+var seqUndoBtn=document.getElementById("seqUndo");
+var seqRedoBtn=document.getElementById("seqRedo");
+function seqSnapshot(){
+  return live.state?JSON.stringify(live.state.layers):null;
+}
+function updateUndoRedoBtn(){
+  if(seqUndoBtn) seqUndoBtn.disabled=!seqHistory.length;
+  if(seqRedoBtn) seqRedoBtn.disabled=!seqFuture.length;
+}
+function pushHistorySnapshot(snap){
+  if(snap==null) return;
+  seqHistory.push(snap);
+  if(seqHistory.length>50) seqHistory.shift();
+  seqFuture=[];
+  updateUndoRedoBtn();
+}
+function pushHistory(){ pushHistorySnapshot(seqSnapshot()); }
+function clearHistory(){
+  seqHistory=[]; seqFuture=[];
+  updateUndoRedoBtn();
+}
+function restoreSnapshot(snap){
+  stopAllHeld();
+  live.state.layers=JSON.parse(snap);
+  live.undoStack=[]; live.lastWrite=null; updateUndoBtn();
+  clearSelection();
+  if(live.recLayerIdx>=live.state.layers.length)
+    live.recLayerIdx=live.state.layers.length-1;
+  renderGrid();
+  updateCode();
+  if(live.editMode==="play")
+    populateRecLayers(recLayer()?recLayer().label:null,false);
+  updateUndoRedoBtn();
+}
+function seqUndo(){
+  if(!seqHistory.length) return;
+  seqFuture.push(seqSnapshot());
+  restoreSnapshot(seqHistory.pop());
+  setPlayerStatus("戻した","ok");
+}
+function seqRedo(){
+  if(!seqFuture.length) return;
+  seqHistory.push(seqSnapshot());
+  if(seqHistory.length>50) seqHistory.shift();
+  restoreSnapshot(seqFuture.pop());
+  setPlayerStatus("進めた","ok");
+}
+if(seqUndoBtn) seqUndoBtn.addEventListener("click",seqUndo);
+if(seqRedoBtn) seqRedoBtn.addEventListener("click",seqRedo);
+
 function setPlayerStatus(msg,kind){
   playerStatusEl.textContent=msg;
   playerStatusEl.className="live-status"+(kind?" "+kind:"");
@@ -2305,6 +2359,7 @@ function pressKey(midi){
     var near=nearestCell(sel.layer,live.selected.bar,live.selected.step);
     var cell={tokens:[flatNoteName(midi)],
               dur:near?clampNum(near.dur,1,8):1};
+    pushHistory();
     sel.layer.cells[live.selected.bar][live.selected.step]=cell;
     renderGrid();
     updateCode();
@@ -2326,6 +2381,7 @@ function transposeSelected(delta){
     setPlayerStatus("範囲外","err");
     return;
   }
+  pushHistory();
   sel.cell.tokens=moved.map(flatNoteName);
   renderGrid();
   updateCode();
@@ -2410,6 +2466,7 @@ function renderGrid(){
     toggle.setAttribute("aria-pressed",layer.enabled?"true":"false");
     toggle.setAttribute("aria-label",layer.label+" をON/OFFする");
     toggle.addEventListener("click",function(){
+      pushHistory();
       layer.enabled=!layer.enabled;
       row.classList.toggle("off",!layer.enabled);
       toggle.textContent=layer.enabled?"ON":"OFF";
@@ -2481,6 +2538,7 @@ function previewCell(layer,cell,bar,step){
 }
 function toggleCell(layer,bar,step,btn){
   if(live.follow&&live.editMode!=="play") setFollow(false);
+  pushHistory();
   var cell=layer.cells[bar][step];
   if(cell){
     layer.cells[bar][step]=null;
@@ -2641,6 +2699,7 @@ function finishDrag(e,cancelled){
     dur:st.cell.dur
   };
   var dest=st.layer.cells[st.targetBar][st.targetStep];
+  pushHistory();
   st.layer.cells[st.targetBar][st.targetStep]=moved;
   if(!samePos) st.layer.cells[st.bar][st.step]=dest||null; /* swap */
   if(live.selected&&live.selected.li===st.li){
@@ -2732,7 +2791,9 @@ function renderHints(){
     btn.textContent=hint.btn;
     btn.setAttribute("aria-label",hint.title);
     btn.addEventListener("click",function(){
+      var before=seqSnapshot();
       hint.apply();
+      if(seqSnapshot()!==before) pushHistorySnapshot(before);
       clearSelection();
       syncBpmUI();
       renderGrid();
@@ -2848,6 +2909,7 @@ function addLayerFromPalette(){
     for(var s=0;s<16;s++) row.push(null);
     cells.push(row);
   }
+  pushHistory();
   var label=uniqueLayerLabel(item.label);
   var mods={};
   Object.keys(item.mods).forEach(function(k){ mods[k]=item.mods[k]; });
@@ -2872,6 +2934,7 @@ function deleteLayer(li){
     setPlayerStatus("最後の1レイヤーは消せないよ","err");
     return;
   }
+  pushHistory();
   var removed=layers[li];
   var keepRecLabel=(recLayer()&&recLayer()!==removed)
     ? recLayer().label : null;
@@ -2885,12 +2948,13 @@ function deleteLayer(li){
   renderGrid();
   updateCode();
   if(live.editMode==="play") populateRecLayers(keepRecLabel,false);
-  setPlayerStatus(removed.label+" レイヤーを削除したよ（リセットで戻る）","ok");
+  setPlayerStatus(removed.label+" レイヤーを削除したよ（↩ 戻すで復活）","ok");
 }
 document.getElementById("addLayer").addEventListener(
   "click",addLayerFromPalette);
 
 function loadPreset(idx,statusMsg){
+  clearHistory();
   live.presetIdx=idx;
   clearSelection();
   stopAllHeld();
@@ -3243,9 +3307,11 @@ function recordNote(midi,t){
     /* same key re-struck inside one chord gesture: nothing changes */
   }else if(sameGesture&&prev){
     /* near-simultaneous keys on one step become a chord */
+    pushHistory();
     pushUndo({type:"cell",li:li,bar:q.bar,step:q.step,prev:copyCell(prev)});
     prev.tokens.push(name);
   }else{
+    pushHistory();
     pushUndo({type:"cell",li:li,bar:q.bar,step:q.step,prev:copyCell(prev)});
     layer.cells[q.bar][q.step]={tokens:[name],dur:1};
   }
@@ -3314,6 +3380,7 @@ recUndoBtn.addEventListener("click",function(){
   var entry=live.undoStack.pop();
   updateUndoBtn();
   if(!entry) return;
+  pushHistory();
   live.lastWrite=null;
   if(entry.type==="clear"){
     live.state.layers[entry.li].cells=entry.prevCells;
@@ -3334,6 +3401,7 @@ document.getElementById("recClear").addEventListener("click",function(){
     setPlayerStatus(layer.label+"：すでに空","err");
     return;
   }
+  pushHistory();
   pushUndo({type:"clear",li:live.recLayerIdx,
     prevCells:layer.cells.map(function(row){
       return row.map(copyCell);
