@@ -119,6 +119,12 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
 #tab-seq #playerPlay{flex:none; min-height:48px; padding:10px 18px; font-size:16px; font-weight:700;
     background:#1d2a16; border-color:#4a6428; color:var(--accent);}
 #tab-seq #playerPlay.playing{background:#33141c; border-color:#7a2b3a; color:#ff93a4;}
+#tab-seq .transport-row{flex-wrap:nowrap;}
+#tab-seq .transport-row #playerPlay{flex:3 1 0; min-width:0;}
+#tab-seq .transport-row #seqUndo,#tab-seq .transport-row #seqRedo{flex:1 1 0; min-width:0; min-height:48px; padding:10px 4px; white-space:nowrap;}
+#tab-seq .preset-row{flex-wrap:nowrap;}
+#tab-seq .preset-row select{flex:1 1 auto; min-width:0;}
+#tab-seq .preset-row #playerReset{flex:none; min-height:44px; white-space:nowrap;}
 #tab-seq .bpm-box{flex:1 1 200px; display:flex; align-items:center; gap:6px;
     background:var(--panel); border:1px solid var(--line); border-radius:10px;
     min-height:48px; padding:4px 10px; font-size:13px; color:var(--muted);}
@@ -301,22 +307,13 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
 </section>
 <section class="panel" id="tab-seq" role="tabpanel" aria-label="シーケンサー" hidden>
 <div class="app">
-  <div class="row">
-    <select id="presetSelect" aria-label="プリセット">
-      <option value="0">基本形</option>
-      <option value="1">機械生命体の圧</option>
-      <option value="2">有機メロディック</option>
-      <option value="3">工場ボス</option>
-      <option value="4">荘厳な最終ボス</option>
-      <option value="5">深海ミニマル</option>
-    </select>
+  <div class="row transport-row">
+    <button id="playerPlay">▶ 再生する</button>
     <button id="seqUndo" aria-label="編集を元に戻す" disabled>↩ 戻す</button>
     <button id="seqRedo" aria-label="戻した編集をやり直す" disabled>↪ 進む</button>
-    <button id="playerReset">リセット</button>
   </div>
 
   <div class="row">
-    <button id="playerPlay">▶ 再生する</button>
     <div class="bpm-box">
       <span>BPM</span>
       <button class="bpm-step" id="bpmMinus" aria-label="BPMを下げる">−</button>
@@ -367,6 +364,19 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
       <option value="new">新規レイヤーへ</option>
     </select>
     <button id="applyProg">配置</button>
+  </div>
+
+  <div class="row preset-row">
+    <span class="caption">プリセット</span>
+    <select id="presetSelect" aria-label="プリセット">
+      <option value="0">基本形</option>
+      <option value="1">機械生命体の圧</option>
+      <option value="2">有機メロディック</option>
+      <option value="3">工場ボス</option>
+      <option value="4">荘厳な最終ボス</option>
+      <option value="5">深海ミニマル</option>
+    </select>
+    <button id="playerReset">リセット</button>
   </div>
 
   <div class="meta">
