@@ -1,0 +1,2830 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>パッド＆シーケンサー</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0b0e14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="パッド＆シーケンサー">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' rx='36' fill='%230b0e14'/%3E%3Cg%3E%3Crect x='22' y='22' width='38' height='38' rx='9' fill='%234fd8e8'/%3E%3Crect x='70' y='22' width='38' height='38' rx='9' fill='%237ee8fa'/%3E%3Crect x='118' y='22' width='38' height='38' rx='9' fill='%234fd8e8'/%3E%3Crect x='22' y='70' width='38' height='38' rx='9' fill='%23ffb454'/%3E%3Crect x='70' y='70' width='38' height='38' rx='9' fill='%23c6f24e'/%3E%3Crect x='118' y='70' width='38' height='38' rx='9' fill='%23ff7a9c'/%3E%3Crect x='22' y='118' width='136' height='16' rx='8' fill='%2326304a'/%3E%3Crect x='22' y='118' width='38' height='16' rx='8' fill='%23c6f24e'/%3E%3Crect x='94' y='118' width='38' height='16' rx='8' fill='%234fd8e8'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+:root{color-scheme:dark;--bg:#0b0e14;--panel:#131824;--panel2:#1a2133;--line:#26304a;--ink:#e8edf7;--muted:#93a0ba;--accent:#c6f24e;--rec:#ff5d73;--err:#ff8fa3;--tabh:52px;}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+html,body{margin:0;padding:0;}
+body{background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation;overscroll-behavior:none;overflow-x:hidden;}
+body.pad-active{overflow:hidden;}
+.tabs{position:sticky;top:0;z-index:60;display:flex;gap:6px;justify-content:center;padding:calc(env(safe-area-inset-top,0px) + 8px) 12px 8px;background:rgba(11,14,20,.96);border-bottom:1px solid var(--line);}
+.tabs button{font:inherit;flex:1;max-width:220px;min-height:40px;padding:8px 12px;font-size:15px;font-weight:700;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:10px;cursor:pointer;touch-action:manipulation;}
+.tabs button[aria-selected="true"]{color:#0b0e14;background:var(--accent);border-color:var(--accent);}
+.panel[hidden]{display:none!important;}
+#tab-pad .app{height:100dvh; max-width:560px; margin:0 auto;
+    display:flex; flex-direction:column; gap:8px;
+    padding:calc(env(safe-area-inset-top,0px) + 10px) 12px
+            calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 8px);}
+#tab-pad .top{display:flex; align-items:baseline; justify-content:flex-end; gap:10px; flex:none;}
+#tab-pad .top .pos{font-size:11.5px; color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums; text-align:right;}
+#tab-pad .controls{display:flex; flex-wrap:wrap; gap:6px; flex:none; align-items:center;}
+#tab-pad button{font:inherit; color:var(--ink); background:var(--panel);
+    border:1px solid var(--line); border-radius:10px;
+    min-height:40px; padding:8px 12px; font-size:14px; cursor:pointer;
+    touch-action:manipulation;}
+#tab-pad button:active{transform:translateY(1px);}
+#tab-pad button.primary{background:#1d2a16; border-color:#4a6428; color:var(--accent); font-weight:700;}
+#tab-pad button.playing{border-color:var(--accent); color:var(--accent);}
+#tab-pad button.rec-on{background:#33141c; border-color:var(--rec); color:#ff93a4; font-weight:700;}
+#tab-pad button.small{font-size:13px; padding:8px 10px;}
+#tab-pad .bpm-box{display:flex; align-items:center; gap:8px; flex:1 1 180px;
+    background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    min-height:40px; padding:4px 12px; font-size:13px; color:var(--muted);}
+#tab-pad .bpm-box input{flex:1; accent-color:var(--accent); min-height:32px;}
+#tab-pad .bpm-box output{color:var(--ink); font-weight:700; min-width:2.2em; text-align:right; font-variant-numeric:tabular-nums;}
+#tab-pad .steps{display:grid; grid-template-columns:repeat(16,1fr); gap:4px; flex:none; padding:2px 2px 0;}
+#tab-pad .dot{height:8px; border-radius:99px; background:#1c2436;}
+#tab-pad .dot.beat{background:#2c3a5c;}
+#tab-pad .dot.now{background:var(--accent); box-shadow:0 0 10px rgba(198,242,78,.8);}
+#tab-pad .pad-grid{flex:1; min-height:0;
+    display:grid; grid-template-columns:repeat(4,1fr); grid-template-rows:repeat(4,1fr);
+    gap:8px; touch-action:none;}
+#tab-pad .pad{position:relative; border-radius:16px; min-height:0; padding:6px;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
+    background:linear-gradient(160deg,#1a2133,#12172a);
+    border:1px solid var(--line);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.06), 0 3px 0 rgba(0,0,0,.45);
+    touch-action:none;}
+#tab-pad .pad .pad-name{font-size:clamp(15px,4.6vw,21px); font-weight:700; color:var(--pc); line-height:1.1;}
+#tab-pad .pad .pad-sub{font-size:11px; color:var(--muted); letter-spacing:.06em;}
+#tab-pad .pad .pad-count{position:absolute; top:6px; right:8px; min-width:20px; height:20px;
+    border-radius:99px; background:var(--pc); color:#0b0e14;
+    font-size:12px; font-weight:800; line-height:20px; text-align:center; padding:0 5px;}
+#tab-pad .pad .pad-count:empty{display:none;}
+#tab-pad .pad.hit{background:var(--pc); border-color:var(--pc); box-shadow:0 0 22px var(--pc);}
+#tab-pad .pad.hit .pad-name{color:#0b0e14;}
+#tab-pad .pad.hit .pad-sub{color:rgba(11,14,20,.65);}
+#tab-pad .pad:focus-visible,#tab-pad button:focus-visible{outline:2px solid var(--accent); outline-offset:2px;}
+#tab-pad .status{flex:none; font-size:13px; color:var(--muted); min-height:1.35em; line-height:1.35;}
+#tab-pad .status.ok{color:#a8e063;}
+#tab-pad .status.err{color:#ff93a4;}
+#tab-pad .hints{flex:none; display:grid; gap:3px; font-size:12px; color:var(--muted); line-height:1.45;}
+#tab-pad .hints b{color:var(--ink); font-weight:600;}
+#tab-pad .hints .row{display:flex; gap:8px; align-items:center; justify-content:space-between;}
+#tab-pad .hints button{min-height:36px; font-size:12px; padding:5px 10px; flex:none;}
+#tab-pad details{flex:none; font-size:12px; color:var(--muted);}
+#tab-pad summary{cursor:pointer; padding:6px 2px; min-height:32px;}
+#tab-pad details pre{margin:4px 0 6px; padding:10px; max-height:22dvh; overflow:auto;
+    background:#0e1220; border:1px solid var(--line); border-radius:10px;
+    font-size:12px; line-height:1.55; color:#c9d6f2;
+    -webkit-user-select:text; user-select:text; white-space:pre-wrap; word-break:break-all;}
+#tab-pad .code-actions{display:flex; gap:6px; padding-bottom:4px;}
+#tab-pad .code-actions button{min-height:36px; font-size:12px;}
+#tab-pad .foot{flex:none; font-size:11px; color:#5f6c88; text-align:center;}
+@media (max-height:640px){#tab-pad .hints{display:none;}}
+@media (prefers-reduced-motion:reduce){#tab-pad button:active{transform:none;}}
+#tab-seq .app{max-width:640px; margin:0 auto; display:flex; flex-direction:column; gap:8px;
+    padding:calc(env(safe-area-inset-top,0px) + 6px) 10px
+            calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 12px);}
+body.kbd-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 232px);}
+body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 268px);}
+#tab-seq button,#tab-seq select{font:inherit; color:var(--ink);}
+#tab-seq button{background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    min-height:40px; padding:8px 12px; font-size:14px; cursor:pointer;
+    touch-action:manipulation;}
+#tab-seq button:active{transform:translateY(1px);}
+#tab-seq button[aria-pressed="true"]{border-color:var(--accent); color:var(--accent);}
+#tab-seq .row{display:flex; gap:6px; align-items:center; flex-wrap:wrap;}
+#tab-seq select{flex:1 1 auto; min-width:0; min-height:44px; font-size:16px; font-weight:700;
+    background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    padding:8px 10px; appearance:none; -webkit-appearance:none;}
+#tab-seq #playerPlay{flex:none; min-height:48px; padding:10px 18px; font-size:16px; font-weight:700;
+    background:#1d2a16; border-color:#4a6428; color:var(--accent);}
+#tab-seq #playerPlay.playing{background:#33141c; border-color:#7a2b3a; color:#ff93a4;}
+#tab-seq .bpm-box{flex:1 1 200px; display:flex; align-items:center; gap:6px;
+    background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    min-height:48px; padding:4px 10px; font-size:13px; color:var(--muted);}
+#tab-seq .bpm-box input{flex:1; min-width:0; accent-color:var(--accent); min-height:32px;}
+#tab-seq .bpm-box output{color:var(--ink); font-weight:700; min-width:2.2em; text-align:right; font-variant-numeric:tabular-nums;}
+#tab-seq .bpm-step{min-height:36px; min-width:36px; padding:4px 0; font-size:16px;}
+#tab-seq .caption{font-size:12px; color:var(--muted); flex:none;}
+#tab-seq .bar-tab{min-width:44px; min-height:40px; font-weight:700; position:relative;}
+#tab-seq .bar-tab.playing-bar{box-shadow:inset 0 -3px 0 var(--accent);}
+#tab-seq .spacer{flex:1;}
+#tab-seq .mode-btn{min-height:40px; padding:8px 11px; white-space:nowrap;}
+#tab-seq button:disabled{opacity:.4; cursor:default;}
+#tab-seq .step-cell.just-recorded{box-shadow:0 0 0 2px #fff, 0 0 0 4px #ff5a76;}
+#tab-seq .live-steps{display:grid; grid-template-columns:repeat(16,1fr); gap:3px; padding:2px 0 0;}
+#tab-seq .live-dot{height:6px; border-radius:99px; background:#1c2436;}
+#tab-seq .live-dot.beat{background:#2a3550;}
+#tab-seq .live-dot.now{background:var(--accent);}
+#tab-seq #playerGrid{display:flex; flex-direction:column; gap:10px;}
+#tab-seq .layer-row{--lc:#c6f24e;}
+#tab-seq .layer-row.off{opacity:.45;}
+#tab-seq .layer-head{display:flex; align-items:center; gap:8px; margin-bottom:4px;}
+#tab-seq .layer-name{font-size:14px; font-weight:700; color:var(--lc); white-space:nowrap;}
+#tab-seq .layer-sub{font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; min-width:0;}
+#tab-seq .layer-toggle{min-height:32px; min-width:52px; padding:4px 10px; font-size:12px; font-weight:700; border-radius:99px;}
+#tab-seq .player-steps{display:grid; grid-template-columns:repeat(16,1fr); gap:3px;}
+#tab-seq .step-cell{min-height:42px; padding:0; border-radius:7px; font-size:9.5px; line-height:1;
+    background:var(--panel); border:1px solid var(--line); color:var(--muted);
+    overflow:hidden; white-space:nowrap;}
+#tab-seq .step-cell.beat{background:var(--panel2);}
+#tab-seq .step-cell.on{background:var(--lc); border-color:var(--lc); color:#0b0e14; font-weight:700;}
+#tab-seq .step-cell.now{box-shadow:0 0 0 2px #fff inset;}
+#tab-seq .step-cell.selected{box-shadow:0 0 0 2px #fff, 0 0 0 4px var(--accent);}
+#tab-seq .step-cell.on{touch-action:none; cursor:grab;}
+#tab-seq .step-cell.drag-source{opacity:.3;}
+#tab-seq .step-cell.drag-target{background:#2a3550; box-shadow:0 0 0 2px #fff, 0 0 0 4px var(--lc);}
+#tab-seq .step-cell.drag-target.swap{box-shadow:0 0 0 2px #fff, 0 0 0 4px #ff7a9c;}
+#tab-seq .bar-tab.drag-over{border-color:var(--accent); color:var(--accent); box-shadow:0 0 0 2px var(--accent);}
+body.dragging{cursor:grabbing;}
+body.dragging #tab-seq .step-cell{cursor:grabbing;}
+#tab-seq #dragGhost{position:fixed; left:0; top:0; z-index:80; pointer-events:none;
+    transform:translate(-50%,-150%);
+    background:#fff; color:#0b0e14; font-size:13px; font-weight:700;
+    padding:5px 11px; border-radius:99px; white-space:nowrap;
+    box-shadow:0 6px 20px rgba(0,0,0,.55);}
+#tab-seq #dragGhost[hidden]{display:none;}
+#tab-seq .meta{display:flex; justify-content:space-between; gap:10px; font-size:12px; color:var(--muted); min-height:18px;}
+#tab-seq .live-status{color:var(--muted); text-align:right;}
+#tab-seq .live-status.ok{color:var(--accent);}
+#tab-seq .live-status.err{color:var(--err);}
+#tab-seq .hint-row{display:flex; gap:6px; flex-wrap:wrap; align-items:center;}
+#tab-seq .hint-btn{min-height:38px; padding:7px 12px; font-size:13px; border-radius:99px;}
+#tab-seq details.code-details{border:1px solid var(--line); border-radius:10px; background:var(--panel);}
+#tab-seq details.code-details summary{padding:10px 12px; font-size:13px; color:var(--muted); cursor:pointer; min-height:40px;}
+#tab-seq .code-actions{display:flex; gap:6px; padding:0 10px 10px;}
+#tab-seq .code-actions button{min-height:38px; font-size:13px;}
+#tab-seq pre.code{margin:0; padding:10px 12px; border-top:1px solid var(--line);
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px;
+    line-height:1.55; white-space:pre-wrap; word-break:break-all; color:#c9d4ea;
+    -webkit-user-select:text; user-select:text;}
+#tab-seq .pitch-editor,#tab-seq .play-panel{position:fixed; left:0; right:0; bottom:0; z-index:50;
+    background:#101623; border-top:1px solid var(--line);
+    padding:8px 10px calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 10px);
+    box-shadow:0 -12px 32px rgba(0,0,0,.55);}
+#tab-seq .pitch-editor[hidden],#tab-seq .play-panel[hidden]{display:none;}
+#tab-seq .play-head{display:flex; align-items:center; gap:6px; margin-bottom:6px;}
+#tab-seq .play-head button{flex:none; min-height:40px; padding:6px 12px; font-size:13.5px; white-space:nowrap;}
+#tab-seq .play-head select{flex:1 1 auto; min-width:0; min-height:40px; font-size:15px; padding:6px 8px;}
+#tab-seq #recToggle{font-weight:700;}
+#tab-seq #recToggle[aria-pressed="true"]{background:#33141c; border-color:#ff5a76; color:#ff93a4;}
+#tab-seq .play-head .oct-btn{min-height:36px; padding:4px 7px; font-size:13px;}
+#tab-seq #playKbd .wkey,#tab-seq #playKbd .bkey{touch-action:none;}
+#tab-seq .wkey.active{background:linear-gradient(#e4ffb0,var(--accent)); color:#16210a; font-weight:700;}
+#tab-seq .bkey.active{background:linear-gradient(#7fae2e,#4a6428); color:#eaffc4; font-weight:700;}
+#tab-seq .pitch-inner{max-width:640px; margin:0 auto;}
+#tab-seq .pitch-head{display:flex; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:nowrap;}
+#tab-seq .pitch-title{font-size:12.5px; min-width:0; overflow:hidden; text-overflow:ellipsis; font-weight:700; white-space:nowrap;}
+#tab-seq .pitch-current{font-size:13px; color:var(--accent); font-weight:700; white-space:nowrap;}
+#tab-seq .pitch-scale{font-size:11px; color:var(--muted); white-space:nowrap;}
+#tab-seq .oct-btn{white-space:nowrap; flex:none; min-height:36px; min-width:40px; padding:4px 7px; font-size:13px;}
+#tab-seq #octLabel{font-size:11.5px; color:var(--muted); min-width:52px; text-align:center; font-variant-numeric:tabular-nums;}
+#tab-seq .pitch-close{white-space:nowrap; flex:none; min-height:36px; padding:4px 12px; font-size:13px;}
+#tab-seq .piano{position:relative; height:150px; border-radius:8px; overflow:hidden; background:#05070b;}
+#tab-seq .wkey,#tab-seq .bkey{position:absolute; top:0; padding:0; margin:0; cursor:pointer; touch-action:manipulation;}
+#tab-seq .wkey{height:100%; background:linear-gradient(#fdfdfd,#e8e8ee); color:#333;
+    border:1px solid #9aa0ae; border-radius:0 0 5px 5px;
+    display:flex; align-items:flex-end; justify-content:center;}
+#tab-seq .wkey span{font-size:10px; padding-bottom:6px; pointer-events:none;}
+#tab-seq .wkey.out{background:linear-gradient(#b9bcc6,#9ea2ae); color:#555;}
+#tab-seq .wkey.chord{background:linear-gradient(#ffe9b8,#ffd97a);}
+#tab-seq .wkey.current{background:linear-gradient(#e4ffb0,var(--accent)); color:#16210a; font-weight:700;}
+#tab-seq .bkey{height:60%; z-index:2; background:linear-gradient(#3a3f4c,#0c0e13); color:#cfd6e6;
+    border:1px solid #000; border-radius:0 0 5px 5px;
+    display:flex; align-items:flex-end; justify-content:center;}
+#tab-seq .bkey span{font-size:9px; padding-bottom:5px; pointer-events:none;}
+#tab-seq .bkey.out{opacity:.45;}
+#tab-seq .bkey.chord{background:linear-gradient(#8a6d2f,#5c4718);}
+#tab-seq .bkey.current{background:linear-gradient(#7fae2e,#4a6428); color:#eaffc4; font-weight:700;}
+@media (min-width:700px){#tab-seq .step-cell{min-height:48px; font-size:11px;}
+#tab-seq .piano{height:170px;}
+body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 290px);}}
+#tab-pad .app{height:calc(100dvh - var(--tabh) - env(safe-area-inset-top,0px));padding-top:8px;}
+#tab-seq .app{padding-top:8px;}
+</style>
+</head>
+<body class="pad-active">
+<nav class="tabs" role="tablist" aria-label="切替">
+  <button id="tabBtnPad" role="tab" aria-selected="true" aria-controls="tab-pad">パッド</button>
+  <button id="tabBtnSeq" role="tab" aria-selected="false" aria-controls="tab-seq">シーケンサー</button>
+</nav>
+<section class="panel" id="tab-pad" role="tabpanel" aria-label="パッド">
+<main class="app">
+  <div class="top">
+    <span class="pos" id="padPos">1小節ループ ・ BPM 132 ・ 録音 0音</span>
+  </div>
+
+  <div class="controls">
+    <button class="primary" id="padPlay">▶ ループ再生</button>
+    <button id="padRecord" aria-pressed="false">● 録音: OFF</button>
+    <button class="small" id="padQuantize" aria-pressed="true">クォンタイズ: ON</button>
+  </div>
+  <div class="controls">
+    <label class="bpm-box">BPM
+      <input type="range" id="padBpm" min="80" max="170" step="1" value="132" aria-label="BPM">
+      <output id="padBpmOut">132</output>
+    </label>
+    <button class="small" id="padUndo">最後の1音を取り消す</button>
+    <button class="small" id="padClear">全部消す</button>
+  </div>
+
+  <div class="steps" id="padSteps" aria-hidden="true"></div>
+  <div class="pad-grid" id="padGrid" role="group" aria-label="4×4パッド"></div>
+
+  <div class="status" id="padStatus" aria-live="polite">録音ONでループに重ねられる</div>
+
+  <div class="hints"><div class="row">
+    <button id="padHintKick">四つ打ちを置く</button>
+    <button id="padHintRecord">録音を始める</button>
+    <button id="padHintClear">全部消す</button>
+  </div></div>
+
+  <details>
+    <summary>録ったループのStrudelコード</summary>
+    <pre id="padCode"></pre>
+    <div class="code-actions">
+      <button id="padCopyCode">コードをコピー</button>
+    </div>
+  </details>
+
+  
+</main>
+</section>
+<section class="panel" id="tab-seq" role="tabpanel" aria-label="シーケンサー" hidden>
+<div class="app">
+  <div class="row">
+    <select id="presetSelect" aria-label="プリセット">
+      <option value="0">基本形</option>
+      <option value="1">機械生命体の圧</option>
+      <option value="2">有機メロディック</option>
+      <option value="3">工場ボス</option>
+      <option value="4">荘厳な最終ボス</option>
+      <option value="5">深海ミニマル</option>
+    </select>
+    <button id="playerReset">リセット</button>
+  </div>
+
+  <div class="row">
+    <button id="playerPlay">▶ 再生する</button>
+    <div class="bpm-box">
+      <span>BPM</span>
+      <button class="bpm-step" id="bpmMinus" aria-label="BPMを下げる">−</button>
+      <input type="range" id="playerBpm" min="80" max="170" step="1" value="132" aria-label="BPM">
+      <button class="bpm-step" id="bpmPlus" aria-label="BPMを上げる">＋</button>
+      <output id="playerBpmOut">132</output>
+    </div>
+  </div>
+
+  <div class="row">
+    <span class="caption">小節</span>
+    <button class="bar-tab" data-bar="0" aria-pressed="true" aria-label="1小節目">1</button>
+    <button class="bar-tab" data-bar="1" aria-pressed="false" aria-label="2小節目">2</button>
+    <button class="bar-tab" data-bar="2" aria-pressed="false" aria-label="3小節目">3</button>
+    <button class="bar-tab" data-bar="3" aria-pressed="false" aria-label="4小節目">4</button>
+    <span class="spacer"></span>
+    <button id="followToggle" aria-pressed="true">追従 ON</button>
+  </div>
+
+  <div class="row" role="group" aria-label="編集モード">
+    <button class="mode-btn" id="modeToggle" aria-pressed="true">足す／引く</button>
+    <button class="mode-btn" id="modePitch" aria-pressed="false">音程</button>
+    <button class="mode-btn" id="modePlay" aria-pressed="false">鍵盤演奏</button>
+    <span class="spacer"></span>
+    <span class="caption" id="playerPos">小節 ―/4</span>
+  </div>
+
+  <div class="live-steps" id="liveSteps" aria-hidden="true"></div>
+  <div id="playerGrid"></div>
+
+  <div class="meta">
+    <span class="caption">実験</span>
+    <span class="live-status" id="playerStatus" aria-live="polite"></span>
+  </div>
+  <div class="hint-row" id="presetHints"></div>
+
+  <details class="code-details">
+    <summary>Strudelコード</summary>
+    <div class="code-actions">
+      <button id="copyCode">コピー</button>
+      <button id="openStrudel">Strudelで開く ↗</button>
+    </div>
+    <pre class="code" id="generatedCode"></pre>
+  </details>
+</div>
+
+<div id="dragGhost" hidden></div>
+
+<div class="pitch-editor" id="pitchEditor" hidden>
+  <div class="pitch-inner">
+    <div class="pitch-head">
+      <span class="pitch-title" id="pitchTitle"></span>
+      <span class="pitch-current" id="pitchCurrent"></span>
+      <span class="pitch-scale" id="pitchScaleLabel"></span>
+      <span class="spacer"></span>
+      <button class="oct-btn" id="octDown" aria-label="オクターブを下げる">−8va</button>
+      <span id="octLabel"></span>
+      <button class="oct-btn" id="octUp" aria-label="オクターブを上げる">＋8va</button>
+      <button class="pitch-close" id="pitchClose" aria-label="鍵盤を閉じる">✕</button>
+    </div>
+    <div class="piano" id="pianoKbd" role="group" aria-label="ピアノ鍵盤"></div>
+  </div>
+</div>
+
+<div class="play-panel" id="playPanel" hidden>
+  <div class="pitch-inner">
+    <div class="play-head">
+      <button id="recToggle" aria-pressed="false" aria-label="録音のON/OFF">● 録音</button>
+      <select id="recLayer" aria-label="録音先レイヤー"></select>
+      <button id="recUndo" aria-label="最後に書き込んだ音を取り消す" disabled>取消</button>
+      <button id="recClear" aria-label="対象レイヤーの音をすべて消す">消去</button>
+    </div>
+    <div class="play-head">
+      <span class="pitch-scale" id="playScaleLabel"></span>
+      <span class="spacer"></span>
+      <button class="oct-btn" id="playOctDown" aria-label="オクターブを下げる">−8va</button>
+      <span id="playOctLabel"></span>
+      <button class="oct-btn" id="playOctUp" aria-label="オクターブを上げる">＋8va</button>
+    </div>
+    <div class="piano" id="playKbd" role="group" aria-label="演奏用ピアノ鍵盤"></div>
+  </div>
+</div>
+</section>
+<script>
+(function(){
+"use strict";
+/* ---------- audio engine (same sounds as the learning Space) ---------- */
+var AC=null, master=null, verbIn=null, delayIn=null, noiseBuf=null;
+var liveBus=null, liveVerbBus=null, liveDelayBus=null;
+function ctx(){
+  if(AC){ if(AC.state==="suspended") AC.resume(); return AC; }
+  var ACtor=window.AudioContext||window.webkitAudioContext;
+  AC=new ACtor();
+  var comp=AC.createDynamicsCompressor();
+  comp.threshold.value=-18; comp.ratio.value=6;
+  comp.connect(AC.destination);
+  master=AC.createGain(); master.gain.value=0.5; master.connect(comp);
+  verbIn=AC.createGain();
+  var conv=AC.createConvolver(); conv.buffer=impulse(1.9,2.4);
+  var vg=AC.createGain(); vg.gain.value=0.9;
+  verbIn.connect(conv); conv.connect(vg); vg.connect(master);
+  delayIn=AC.createGain();
+  var dl=AC.createDelay(1); dl.delayTime.value=0.284;
+  var df=AC.createBiquadFilter(); df.type="lowpass"; df.frequency.value=2400;
+  var fb=AC.createGain(); fb.gain.value=0.38;
+  var dg=AC.createGain(); dg.gain.value=0.8;
+  delayIn.connect(dl); dl.connect(df); df.connect(fb); fb.connect(dl);
+  dl.connect(dg); dg.connect(master);
+  noiseBuf=AC.createBuffer(1,AC.sampleRate,AC.sampleRate);
+  var d=noiseBuf.getChannelData(0);
+  for(var i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+  return AC;
+}
+function impulse(dur,decay){
+  var rate=AC.sampleRate, len=Math.floor(rate*dur);
+  var buf=AC.createBuffer(2,len,rate);
+  for(var ch=0;ch<2;ch++){
+    var d=buf.getChannelData(ch);
+    for(var i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,decay);
+  }
+  return buf;
+}
+function midiFreq(m){ return 440*Math.pow(2,(m-69)/12); }
+var NOTE_SEMI={c:0,d:2,e:4,f:5,g:7,a:9,b:11};
+function noteToMidi(tok){
+  var m=/^([a-g])(#|b)?(-?\d)$/.exec(tok);
+  if(!m) return null;
+  var s=NOTE_SEMI[m[1]]+(m[2]==="#"?1:m[2]==="b"?-1:0);
+  return (parseInt(m[3],10)+1)*12+s;
+}
+function distCurve(amt){
+  var n=256,c=new Float32Array(n),k=amt*60;
+  for(var i=0;i<n;i++){ var x=i*2/n-1; c[i]=(1+k)*x/(1+k*Math.abs(x)); }
+  return c;
+}
+function crushCurve(bits){
+  var n=1024,c=new Float32Array(n),steps=Math.pow(2,bits);
+  for(var i=0;i<n;i++){ var x=i*2/n-1; c[i]=Math.round(x*steps)/steps; }
+  return c;
+}
+function liveBuses(){
+  var ac=ctx();
+  if(!liveBus){
+    liveBus=ac.createGain(); liveBus.gain.value=0.9; liveBus.connect(master);
+    liveVerbBus=ac.createGain(); liveVerbBus.connect(verbIn);
+    liveDelayBus=ac.createGain(); liveDelayBus.connect(delayIn);
+  }
+  return ac;
+}
+function liveChain(mods){
+  var ac=liveBuses();
+  var input=ac.createGain(), node=input;
+  if(mods.hpf>20){
+    var hf=ac.createBiquadFilter(); hf.type="highpass";
+    hf.frequency.value=Math.min(16000,mods.hpf);
+    node.connect(hf); node=hf;
+  }
+  if(mods.lpf>20){
+    var lf=ac.createBiquadFilter(); lf.type="lowpass";
+    lf.frequency.value=Math.max(40,Math.min(18000,mods.lpf)); lf.Q.value=0.7;
+    node.connect(lf); node=lf;
+  }
+  if(mods.shape>0){
+    var sw=ac.createWaveShaper();
+    sw.curve=distCurve(Math.min(0.95,mods.shape)); sw.oversample="2x";
+    node.connect(sw); node=sw;
+  }
+  if(mods.crush>0){
+    var cw=ac.createWaveShaper();
+    cw.curve=crushCurve(Math.max(1,Math.min(16,mods.crush))); cw.oversample="2x";
+    node.connect(cw); node=cw;
+  }
+  node.connect(liveBus);
+  if(mods.room>0){
+    var rg=ac.createGain(); rg.gain.value=Math.min(1.2,mods.room)*0.85;
+    node.connect(rg); rg.connect(liveVerbBus);
+  }
+  if(mods.delay>0){
+    var dg=ac.createGain(); dg.gain.value=Math.min(1.2,mods.delay)*0.85;
+    node.connect(dg); dg.connect(liveDelayBus);
+  }
+  return input;
+}
+function liveNote(tok,t,evDur,mods){
+  var midi=noteToMidi(tok);
+  if(midi==null) return;
+  var ac=liveBuses(), freq=midiFreq(midi);
+  var wave=mods.wave||"triangle";
+  var attack=0.006, release=Math.max(0.03,mods.release||0.12);
+  var peak=Math.min(0.9,Math.abs(mods.gain||0.35))*((wave==="sawtooth"||wave==="square")?0.42:0.55);
+  peak=Math.max(0.0002,peak);
+  var g=ac.createGain();
+  g.connect(liveChain(mods));
+  var o=ac.createOscillator();
+  o.type=wave; o.frequency.value=freq; o.connect(g);
+  var sustainEnd=t+Math.max(evDur,attack+0.03);
+  var decayT=Math.min(sustainEnd,t+attack+0.12);
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(peak,t+attack);
+  if(decayT>t+attack) g.gain.exponentialRampToValueAtTime(Math.max(0.0002,peak*0.78),decayT);
+  g.gain.setValueAtTime(Math.max(0.0002,peak*0.78),sustainEnd);
+  g.gain.exponentialRampToValueAtTime(0.0001,sustainEnd+release);
+  o.start(t); o.stop(sustainEnd+release+0.1);
+}
+function liveDrum(name,t,mods){
+  var ac=liveBuses();
+  var gain=Math.abs(mods.gain||0.8);
+  var input=liveChain(mods);
+  function env(peak,dur,attack){
+    var g=ac.createGain();
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,peak),t+(attack||0.002));
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    g.connect(input);
+    return g;
+  }
+  function noise(peak,dur,type,freq,q,when){
+    var tt=(when!=null)?when:t;
+    var src=ac.createBufferSource();
+    src.buffer=noiseBuf; src.loop=true;
+    var f=ac.createBiquadFilter();
+    f.type=type; f.frequency.value=freq; f.Q.value=q||0.7;
+    var g=ac.createGain();
+    g.gain.setValueAtTime(0.0001,tt);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,peak),tt+0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001,tt+dur);
+    src.connect(f); f.connect(g); g.connect(input);
+    src.start(tt); src.stop(tt+dur+0.05);
+  }
+  if(name==="bd"){
+    var o=ac.createOscillator(); o.type="sine";
+    o.frequency.setValueAtTime(150,t);
+    o.frequency.exponentialRampToValueAtTime(45,t+0.12);
+    o.connect(env(0.85*gain,0.3,0.003));
+    o.start(t); o.stop(t+0.35);
+  }else if(name==="sd"){
+    noise(0.5*gain,0.16,"highpass",1700,0.7);
+    var o2=ac.createOscillator(); o2.type="triangle"; o2.frequency.value=195;
+    o2.connect(env(0.32*gain,0.1,0.002));
+    o2.start(t); o2.stop(t+0.14);
+  }else if(name==="hh"){
+    noise(0.5*gain,0.05,"highpass",7600,0.7);
+  }else if(name==="oh"){
+    noise(0.48*gain,0.36,"highpass",7200,0.7);
+  }else if(name==="rim"){
+    noise(0.35*gain,0.05,"bandpass",3200,2);
+    [1720,2470].forEach(function(f,i){
+      var o3=ac.createOscillator(); o3.type="sine"; o3.frequency.value=f;
+      o3.connect(env((i?0.18:0.3)*gain,0.07,0.001));
+      o3.start(t); o3.stop(t+0.1);
+    });
+  }
+}
+
+/* ---------- pads ---------- */
+var PAD_DEFS=[
+  {name:"c5",sub:"ド",kind:"note",token:"c5",cls:"melody",color:"#4fd8e8",mods:{wave:"triangle",gain:0.32,room:0.45,delay:0.25,release:0.3}},
+  {name:"d5",sub:"レ",kind:"note",token:"d5",cls:"melody",color:"#4fd8e8",mods:{wave:"triangle",gain:0.32,room:0.45,delay:0.25,release:0.3}},
+  {name:"f5",sub:"ファ",kind:"note",token:"f5",cls:"melody",color:"#4fd8e8",mods:{wave:"triangle",gain:0.32,room:0.45,delay:0.25,release:0.3}},
+  {name:"a5",sub:"ラ",kind:"note",token:"a5",cls:"melody",color:"#4fd8e8",mods:{wave:"triangle",gain:0.3,room:0.45,delay:0.25,release:0.3}},
+  {name:"d4",sub:"レ",kind:"note",token:"d4",cls:"melody",color:"#7ee8fa",mods:{wave:"triangle",gain:0.34,room:0.4,delay:0.2,release:0.3}},
+  {name:"f4",sub:"ファ",kind:"note",token:"f4",cls:"melody",color:"#7ee8fa",mods:{wave:"triangle",gain:0.34,room:0.4,delay:0.2,release:0.3}},
+  {name:"g4",sub:"ソ",kind:"note",token:"g4",cls:"melody",color:"#7ee8fa",mods:{wave:"triangle",gain:0.34,room:0.4,delay:0.2,release:0.3}},
+  {name:"a4",sub:"ラ",kind:"note",token:"a4",cls:"melody",color:"#7ee8fa",mods:{wave:"triangle",gain:0.34,room:0.4,delay:0.2,release:0.3}},
+  {name:"金属音",sub:"rim",kind:"drum",token:"rim",cls:"metal",color:"#ffb454",mods:{gain:0.5,crush:6,room:0.3}},
+  {name:"ベース D",sub:"d2",kind:"note",token:"d2",cls:"bass",color:"#ff9f43",mods:{wave:"sawtooth",gain:0.4,lpf:650,shape:0.15,release:0.12}},
+  {name:"ベース F",sub:"f2",kind:"note",token:"f2",cls:"bass",color:"#ff9f43",mods:{wave:"sawtooth",gain:0.4,lpf:650,shape:0.15,release:0.12}},
+  {name:"ベース A",sub:"a2",kind:"note",token:"a2",cls:"bass",color:"#ff9f43",mods:{wave:"sawtooth",gain:0.4,lpf:650,shape:0.15,release:0.12}},
+  {name:"キック",sub:"bd",kind:"drum",token:"bd",cls:"drum",color:"#c6f24e",mods:{gain:0.85,shape:0.2}},
+  {name:"スネア",sub:"sd",kind:"drum",token:"sd",cls:"drum",color:"#ff7a9c",mods:{gain:0.55,room:0.25}},
+  {name:"ハット",sub:"hh",kind:"drum",token:"hh",cls:"drum",color:"#4fd8e8",mods:{gain:0.4,hpf:6000}},
+  {name:"開いたハット",sub:"oh",kind:"drum",token:"oh",cls:"drum",color:"#8ff0ff",mods:{gain:0.42}}
+];
+var padState={playing:false,recording:false,quantize:true,bpm:132,
+  step:0,nextTime:0,timer:null,queue:[],hits:[],anchorTime:0,anchorPos:0,curStep:-1};
+var padEls=[],padDots=[],padCodeText="";
+var padPlayBtn=document.getElementById("padPlay");
+var padRecordBtn=document.getElementById("padRecord");
+var padStatusEl=document.getElementById("padStatus");
+var padPosEl=document.getElementById("padPos");
+function setPadStatus(msg,kind){
+  padStatusEl.textContent=msg;
+  padStatusEl.className="status"+(kind?" "+kind:"");
+}
+function padStepDur(){ return 60/padState.bpm/4; }
+function ensurePadBus(){
+  var ac=liveBuses();
+  [liveBus,liveVerbBus,liveDelayBus].forEach(function(b){
+    b.gain.cancelScheduledValues(ac.currentTime);
+    b.gain.setTargetAtTime(b===liveBus?0.9:1,ac.currentTime,0.02);
+  });
+  return ac;
+}
+function flashPad(i){
+  var el=padEls[i];
+  if(!el) return;
+  el.classList.add("hit");
+  clearTimeout(el._flashTimer);
+  el._flashTimer=setTimeout(function(){ el.classList.remove("hit"); },190);
+}
+function playPadSound(i,t){
+  var def=PAD_DEFS[i];
+  if(def.kind==="drum") liveDrum(def.token,t,def.mods);
+  else liveNote(def.token,t,def.cls==="bass"?0.22:0.45,def.mods);
+}
+function currentPadPos(){
+  var ac=ctx();
+  var pos=padState.anchorPos+(ac.currentTime-padState.anchorTime)/padStepDur();
+  return ((pos%16)+16)%16;
+}
+function paintPadCounts(){
+  PAD_DEFS.forEach(function(def,i){
+    var n=padState.hits.filter(function(h){ return h.pad===i; }).length;
+    padEls[i].querySelector(".pad-count").textContent=n?String(n):"";
+  });
+  padPosEl.textContent="1小節ループ ・ BPM "+padState.bpm+
+    " ・ 録音 "+padState.hits.length+"音"+(padState.recording?" ・ ●録音中":"");
+}
+function padPatternFor(i){
+  var toks=[];
+  for(var s=0;s<16;s++) toks.push("~");
+  padState.hits.forEach(function(h){
+    if(h.pad!==i) return;
+    toks[((Math.round(h.step)%16)+16)%16]=PAD_DEFS[i].token;
+  });
+  return toks;
+}
+function updatePadCode(){
+  var lines=["// パッドで録った1小節ループ（Dマイナー）","setcpm("+padState.bpm+"/4)",""];
+  var any=false;
+  var order=[12,13,14,15,8,9,10,11,4,5,6,7,0,1,2,3];
+  order.forEach(function(i){
+    var toks=padPatternFor(i);
+    if(toks.every(function(t){ return t==="~"; })) return;
+    any=true;
+    var def=PAD_DEFS[i], pat=toks.join(" ");
+    if(def.kind==="drum") lines.push("$: s(\""+pat+"\").gain("+(def.mods.gain||0.6)+")");
+    else if(def.cls==="bass") lines.push("$: note(\""+pat+"\").s(\"sawtooth\").lpf(650).gain(0.4)");
+    else lines.push("$: note(\""+pat+"\").s(\"triangle\").room(0.4).delay(0.2).gain(0.32)");
+  });
+  if(!any) lines.push("// まだ何も録れていない。録音ONでパッドを叩いてみて");
+  padCodeText=lines.join("\n");
+  document.getElementById("padCode").textContent=padCodeText;
+}
+function refreshPadUI(){ paintPadCounts(); updatePadCode(); }
+function hitPad(i){
+  var ac=ensurePadBus();
+  playPadSound(i,ac.currentTime+0.01);
+  flashPad(i);
+  if(padState.recording&&padState.playing){
+    var pos=currentPadPos();
+    var step=padState.quantize?((Math.round(pos)%16)+16)%16:Math.round(pos*100)/100;
+    padState.hits.push({pad:i,step:step});
+    refreshPadUI();
+    setPadStatus(PAD_DEFS[i].name+"をステップ"+(Math.floor(step)+1)+"あたりに録ったよ（合計"+padState.hits.length+"音）","ok");
+  }else if(padState.recording&&!padState.playing){
+    setPadStatus("録音するには、まずループ再生を押してね","err");
+  }
+}
+(function buildPads(){
+  var grid=document.getElementById("padGrid");
+  PAD_DEFS.forEach(function(def,i){
+    var b=document.createElement("button");
+    b.className="pad "+def.cls;
+    b.style.setProperty("--pc",def.color);
+    b.setAttribute("aria-label",def.name+" パッド");
+    b.innerHTML='<span class="pad-count"></span><span class="pad-name">'+def.name+'</span><span class="pad-sub">'+def.sub+'</span>';
+    b.addEventListener("pointerdown",function(e){ e.preventDefault(); hitPad(i); });
+    b.addEventListener("contextmenu",function(e){ e.preventDefault(); });
+    b.addEventListener("keydown",function(e){
+      if(e.key==="Enter"||e.key===" "){ e.preventDefault(); hitPad(i); }
+    });
+    grid.appendChild(b);
+    padEls.push(b);
+  });
+  var stepsEl=document.getElementById("padSteps");
+  for(var s=0;s<16;s++){
+    var d=document.createElement("div");
+    d.className="dot"+(s%4===0?" beat":"");
+    stepsEl.appendChild(d);
+    padDots.push(d);
+  }
+})();
+function schedulePadStep(step,t){
+  var dur=padStepDur();
+  padState.hits.forEach(function(h){
+    if(Math.floor(h.step)%16!==step) return;
+    playPadSound(h.pad,t+(h.step-Math.floor(h.step))*dur);
+  });
+}
+function padScheduler(){
+  var ac=ctx();
+  while(padState.nextTime<ac.currentTime+0.12){
+    schedulePadStep(padState.step,padState.nextTime);
+    padState.queue.push({step:padState.step,time:padState.nextTime});
+    padState.nextTime+=padStepDur();
+    padState.step=(padState.step+1)%16;
+  }
+}
+function padDraw(){
+  if(!padState.playing) return;
+  var now=ctx().currentTime, cur=null;
+  while(padState.queue.length&&padState.queue[0].time<=now) cur=padState.queue.shift();
+  if(cur&&cur.step!==padState.curStep){
+    padState.curStep=cur.step;
+    padDots.forEach(function(d,i){ d.classList.toggle("now",i===cur.step); });
+    padState.hits.forEach(function(h){
+      if(Math.floor(h.step)%16===cur.step) flashPad(h.pad);
+    });
+  }
+  requestAnimationFrame(padDraw);
+}
+function startPadLoop(){
+  var ac=ensurePadBus();
+  padState.playing=true;
+  padState.step=0; padState.curStep=-1; padState.queue=[];
+  padState.nextTime=ac.currentTime+0.08;
+  padState.anchorTime=padState.nextTime; padState.anchorPos=0;
+  padState.timer=setInterval(padScheduler,25);
+  padScheduler();
+  requestAnimationFrame(padDraw);
+  padPlayBtn.textContent="■ 停止";
+  padPlayBtn.classList.add("playing");
+  setPadStatus(padState.recording?"●録音中。パッドを叩くとループに重なるよ":"ループ再生中。録音をONにすると、叩いた音が重なるよ","ok");
+  paintPadCounts();
+}
+function stopPadLoop(){
+  if(!padState.playing) return;
+  padState.playing=false;
+  clearInterval(padState.timer);
+  padState.queue=[]; padState.curStep=-1;
+  padDots.forEach(function(d){ d.classList.remove("now"); });
+  padPlayBtn.textContent="▶ ループ再生";
+  padPlayBtn.classList.remove("playing");
+  if(AC&&liveBus){
+    [liveBus,liveVerbBus,liveDelayBus].forEach(function(b){
+      b.gain.cancelScheduledValues(AC.currentTime);
+      b.gain.setTargetAtTime(0,AC.currentTime,0.03);
+    });
+  }
+  setPadStatus("止めたよ。録った音は残っているので、再生すればまた鳴る","");
+  paintPadCounts();
+}
+padPlayBtn.addEventListener("click",function(){
+  if(padState.playing) stopPadLoop(); else startPadLoop();
+});
+padRecordBtn.addEventListener("click",function(){
+  padState.recording=!padState.recording;
+  padRecordBtn.setAttribute("aria-pressed",padState.recording?"true":"false");
+  padRecordBtn.textContent=padState.recording?"● 録音: ON":"● 録音: OFF";
+  padRecordBtn.classList.toggle("rec-on",padState.recording);
+  if(padState.recording&&!padState.playing) startPadLoop();
+  else setPadStatus(padState.recording?"●録音中。パッドを叩くとループに重なるよ":"録音OFF。叩いてもループには入らないよ（音は鳴る）",padState.recording?"ok":"");
+  paintPadCounts();
+});
+document.getElementById("padQuantize").addEventListener("click",function(){
+  padState.quantize=!padState.quantize;
+  this.setAttribute("aria-pressed",padState.quantize?"true":"false");
+  this.textContent="クォンタイズ: "+(padState.quantize?"ON":"OFF");
+  setPadStatus(padState.quantize?"クォンタイズON。叩いたタイミングが最寄りの16分ステップに吸着するよ":"クォンタイズOFF。叩いたタイミングそのままで録れるよ","ok");
+});
+document.getElementById("padBpm").addEventListener("input",function(){
+  if(padState.playing){
+    padState.anchorPos=currentPadPos();
+    padState.anchorTime=ctx().currentTime;
+  }
+  padState.bpm=parseInt(this.value,10);
+  document.getElementById("padBpmOut").textContent=padState.bpm;
+  refreshPadUI();
+});
+document.getElementById("padUndo").addEventListener("click",function(){
+  var h=padState.hits.pop();
+  refreshPadUI();
+  setPadStatus(h?"最後の1音（"+PAD_DEFS[h.pad].name+"）を取り消したよ":"取り消す音がないよ",h?"ok":"err");
+});
+function clearPads(){
+  padState.hits=[];
+  refreshPadUI();
+  setPadStatus("全部消したよ。まっさらな1小節からやり直せる","ok");
+}
+document.getElementById("padClear").addEventListener("click",clearPads);
+document.getElementById("padHintClear").addEventListener("click",clearPads);
+document.getElementById("padHintKick").addEventListener("click",function(){
+  [0,4,8,12].forEach(function(s){
+    if(!padState.hits.some(function(h){ return h.pad===12&&Math.round(h.step)===s; }))
+      padState.hits.push({pad:12,step:s});
+  });
+  refreshPadUI();
+  if(!padState.playing) startPadLoop();
+  setPadStatus("キックの四つ打ちを置いたよ。次はハットやベースを重ねてみて","ok");
+});
+document.getElementById("padHintRecord").addEventListener("click",function(){
+  if(!padState.recording) padRecordBtn.click();
+  else if(!padState.playing) startPadLoop();
+});
+document.getElementById("padCopyCode").addEventListener("click",function(){
+  function done(){ setPadStatus("録ったループのコードをコピーしたよ","ok"); }
+  function fallback(){
+    var ta=document.createElement("textarea");
+    ta.value=padCodeText;
+    ta.style.position="fixed"; ta.style.opacity="0";
+    document.body.appendChild(ta); ta.select();
+    try{
+      if(document.execCommand("copy")) done();
+      else setPadStatus("コピーできなかった。コードを開いて手で選んでね","err");
+    }catch(e){ setPadStatus("コピーできなかった。コードを開いて手で選んでね","err"); }
+    document.body.removeChild(ta);
+  }
+  if(navigator.clipboard&&navigator.clipboard.writeText)
+    navigator.clipboard.writeText(padCodeText).then(done,fallback);
+  else fallback();
+});
+/* iOS: unlock audio on first touch anywhere */
+document.addEventListener("pointerdown",function(){ ctx(); },{once:true});
+document.addEventListener("gesturestart",function(e){ e.preventDefault(); });
+refreshPadUI();
+window.__stopPad=function(){ stopPadLoop(); };
+})();
+</script>
+<script>
+(function(){
+"use strict";
+/* ---------- audio core ---------- */
+var AC=null, master=null, verbIn=null, delayIn=null, noiseBuf=null;
+function ctx(){
+  if(AC){ if(AC.state==="suspended") AC.resume(); return AC; }
+  var ACtor = window.AudioContext || window.webkitAudioContext;
+  AC = new ACtor();
+  var comp = AC.createDynamicsCompressor();
+  comp.threshold.value = -18; comp.ratio.value = 6;
+  comp.connect(AC.destination);
+  master = AC.createGain(); master.gain.value = 0.5; master.connect(comp);
+  // reverb (generated impulse)
+  verbIn = AC.createGain();
+  var conv = AC.createConvolver(); conv.buffer = impulse(1.9, 2.4);
+  var vg = AC.createGain(); vg.gain.value = 0.9;
+  verbIn.connect(conv); conv.connect(vg); vg.connect(master);
+  // delay
+  delayIn = AC.createGain();
+  var dl = AC.createDelay(1); dl.delayTime.value = 0.284;
+  var df = AC.createBiquadFilter(); df.type = "lowpass"; df.frequency.value = 2400;
+  var fb = AC.createGain(); fb.gain.value = 0.38;
+  var dg = AC.createGain(); dg.gain.value = 0.8;
+  delayIn.connect(dl); dl.connect(df); df.connect(fb); fb.connect(dl);
+  dl.connect(dg); dg.connect(master);
+  // noise buffer
+  noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
+  var d = noiseBuf.getChannelData(0);
+  for(var i=0;i<d.length;i++) d[i] = Math.random()*2-1;
+  return AC;
+}
+function impulse(dur, decay){
+  var rate = AC.sampleRate, len = Math.floor(rate*dur);
+  var buf = AC.createBuffer(2, len, rate);
+  for(var ch=0; ch<2; ch++){
+    var d = buf.getChannelData(ch);
+    for(var i=0;i<len;i++) d[i] = (Math.random()*2-1) * Math.pow(1 - i/len, decay);
+  }
+  return buf;
+}
+function midiFreq(m){ return 440 * Math.pow(2, (m-69)/12); }
+function distCurve(amt){
+  var n=256, c=new Float32Array(n), k=amt*60;
+  for(var i=0;i<n;i++){ var x=i*2/n-1; c[i]=(1+k)*x/(1+k*Math.abs(x)); }
+  return c;
+}
+function crushCurve(bits){
+  var n=1024, c=new Float32Array(n), steps=Math.pow(2,bits);
+  for(var i=0;i<n;i++){ var x=i*2/n-1; c[i]=Math.round(x*steps)/steps; }
+  return c;
+}
+function tone(o){
+  var ac = ctx(), t = (o.when!=null ? o.when : ac.currentTime);
+  var dur = o.dur || 0.8;
+  var osc = ac.createOscillator();
+  osc.type = o.type || "sine";
+  osc.frequency.value = o.freq;
+  var g = ac.createGain();
+  var peak = o.gain || 0.16, atk = o.attack || 0.005;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t+atk);
+  g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+  var node = osc;
+  if(o.lpf){
+    var f = ac.createBiquadFilter();
+    f.type="lowpass"; f.frequency.value=o.lpf; f.Q.value=o.lpq||0.7;
+    node.connect(f); node=f;
+  }
+  if(o.shape || o.crush){
+    var ws = ac.createWaveShaper();
+    ws.curve = o.crush ? crushCurve(4) : distCurve(o.shape);
+    ws.oversample = "2x";
+    node.connect(ws); node=ws;
+  }
+  node.connect(g); g.connect(master);
+  if(o.room){ var rg=ac.createGain(); rg.gain.value=o.room; g.connect(rg); rg.connect(verbIn); }
+  if(o.delay){ var dg=ac.createGain(); dg.gain.value=o.delay; g.connect(dg); dg.connect(delayIn); }
+  osc.start(t); osc.stop(t+dur+0.1);
+}
+function kick(t){
+  var ac=ctx();
+  var osc=ac.createOscillator(), g=ac.createGain();
+  osc.type="sine";
+  osc.frequency.setValueAtTime(150,t);
+  osc.frequency.exponentialRampToValueAtTime(45,t+0.12);
+  g.gain.setValueAtTime(0.85,t);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.28);
+  var ws=ac.createWaveShaper(); ws.curve=distCurve(0.18);
+  osc.connect(ws); ws.connect(g); g.connect(master);
+  osc.start(t); osc.stop(t+0.32);
+}
+function hat(t, open){
+  var ac=ctx();
+  var src=ac.createBufferSource(); src.buffer=noiseBuf;
+  var f=ac.createBiquadFilter(); f.type="highpass"; f.frequency.value=7500;
+  var g=ac.createGain();
+  var dur=open?0.34:0.05;
+  g.gain.setValueAtTime(open?0.14:0.11,t);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  src.connect(f); f.connect(g); g.connect(master);
+  src.start(t); src.stop(t+dur+0.05);
+}
+
+/* ---------- 09 live coding player ---------- */
+/* live-player-core:start */
+var NOTE_BASE={c:0,d:2,e:4,f:5,g:7,a:9,b:11};
+var DRUM_NAMES={bd:1,cp:1,sd:1,hh:1,oh:1,rim:1};
+var WAVE_NAMES={sine:1,square:1,sawtooth:1,triangle:1,supersaw:1,piano:1};
+function LiveError(msg){ this.message=msg; }
+function clampNum(v,lo,hi){ return Math.max(lo,Math.min(hi,v)); }
+
+/* tiny arithmetic evaluator for setcpm(147/4) and modifier values */
+function evalArith(s){
+  var i=0; s=String(s).replace(/\s+/g,"");
+  function parseExpr(){
+    var v=parseTerm();
+    while(s[i]==="+"||s[i]==="-"){ var op=s[i++]; var r=parseTerm(); v=(op==="+")?v+r:v-r; }
+    return v;
+  }
+  function parseTerm(){
+    var v=parseFactor();
+    while(s[i]==="*"||s[i]==="/"){ var op=s[i++]; var r=parseFactor(); v=(op==="*")?v*r:v/r; }
+    return v;
+  }
+  function parseFactor(){
+    if(s[i]==="("){ i++; var v=parseExpr(); if(s[i]===")") i++; return v; }
+    if(s[i]==="-"){ i++; return -parseFactor(); }
+    var m=/^\d*\.?\d+/.exec(s.slice(i));
+    if(!m) throw new LiveError("数字が読めないところがあるよ");
+    i+=m[0].length;
+    return parseFloat(m[0]);
+  }
+  var v=parseExpr();
+  if(i<s.length) throw new LiveError("数字の書き方が分からないところがあるよ");
+  return v;
+}
+
+/* mini-notation: space sequence, ~ rest, *n repeat, [ ] subdivision,
+   comma = simultaneous, < > = alternate per cycle */
+function tokenizeMini(str){
+  var toks=[], i=0;
+  while(i<str.length){
+    var ch=str[i];
+    if(/\s/.test(ch)){ i++; continue; }
+    if("[]<>,~".indexOf(ch)>=0){ toks.push(ch); i++; continue; }
+    if(ch==="*"){
+      var rm=/^\*\s*(\d+(?:\.\d+)?)/.exec(str.slice(i));
+      if(rm){ toks.push({rep:parseFloat(rm[1])}); i+=rm[0].length; }
+      else i++;
+      continue;
+    }
+    if(ch==="("){ /* euclidean etc: skip balanced parens, keep the hit */
+      var depth=0;
+      while(i<str.length){
+        if(str[i]==="(") depth++;
+        else if(str[i]===")"){ depth--; if(!depth){ i++; break; } }
+        i++;
+      }
+      continue;
+    }
+    if(ch==="!"||ch==="@"){ /* elongation markers: skip with their number */
+      var em=/^[!@]\d*\.?\d*/.exec(str.slice(i));
+      i+=em[0].length; continue;
+    }
+    if(ch===")"||ch==="/"||ch==="_"||ch===":"){ i++; continue; }
+    var am=/^[A-Za-z0-9#._+-]+/.exec(str.slice(i));
+    if(am){
+      var atom=am[0]; i+=atom.length;
+      var sm=/^:\d+/.exec(str.slice(i)); /* sample index like bd:2 */
+      if(sm) i+=sm[0].length;
+      toks.push({atom:atom});
+      continue;
+    }
+    i++; /* unknown char: skip */
+  }
+  return toks;
+}
+function parseMini(str){
+  var toks=tokenizeMini(str), pos=0;
+  function peek(){ return toks[pos]; }
+  function parseSeq(){
+    var items=[];
+    while(pos<toks.length){
+      var t=peek();
+      if(t==="]"||t===">"||t===",") break;
+      items.push(parseElement());
+    }
+    return {t:"seq",items:items};
+  }
+  function parseElement(){
+    var node=parsePrimary();
+    while(pos<toks.length && toks[pos] && typeof toks[pos]==="object" && toks[pos].rep!=null){
+      var n=clampNum(Math.round(toks[pos].rep),1,64); pos++;
+      node={t:"rep",node:node,n:n};
+    }
+    return node;
+  }
+  function parsePrimary(){
+    var t=toks[pos++];
+    if(t===undefined) throw new LiveError("パターンの途中で終わっているみたい");
+    if(t==="~") return {t:"rest"};
+    if(t==="["){
+      var parts=[parseSeq()];
+      while(peek()===","){ pos++; parts.push(parseSeq()); }
+      if(peek()!=="]") throw new LiveError("[ ] の対応が合っていないみたい");
+      pos++;
+      return parts.length===1 ? parts[0] : {t:"par",parts:parts};
+    }
+    if(t==="<"){
+      var items=[];
+      while(pos<toks.length && peek()!==">"){
+        if(peek()===","){ pos++; continue; }
+        items.push(parseElement());
+      }
+      if(peek()!==">") throw new LiveError("< > の対応が合っていないみたい");
+      pos++;
+      return items.length ? {t:"alt",items:items} : {t:"rest"};
+    }
+    if(t==="]"||t===">"||t===",")
+      throw new LiveError("括弧の対応が合っていないみたい（"+t+" が余っている）");
+    if(t && t.atom!=null) return {t:"atom",v:t.atom};
+    throw new LiveError("パターンが読めないところがあるよ");
+  }
+  var parts=[parseSeq()];
+  while(peek()===","){ pos++; parts.push(parseSeq()); }
+  if(pos<toks.length) throw new LiveError("括弧の対応が合っていないみたい");
+  return parts.length===1 ? parts[0] : {t:"par",parts:parts};
+}
+function expandMini(node,begin,end,cycle,out){
+  if(out.length>1024) return;
+  var span=end-begin, i, w;
+  if(node.t==="rest") return;
+  if(node.t==="atom"){ out.push({begin:begin,end:end,v:node.v}); return; }
+  if(node.t==="seq"){
+    if(!node.items.length) return;
+    w=span/node.items.length;
+    for(i=0;i<node.items.length;i++)
+      expandMini(node.items[i],begin+i*w,begin+(i+1)*w,cycle,out);
+    return;
+  }
+  if(node.t==="par"){
+    for(i=0;i<node.parts.length;i++) expandMini(node.parts[i],begin,end,cycle,out);
+    return;
+  }
+  if(node.t==="alt"){
+    var len=node.items.length;
+    var idx=((cycle%len)+len)%len;
+    expandMini(node.items[idx],begin,end,cycle,out);
+    return;
+  }
+  if(node.t==="rep"){
+    w=span/node.n;
+    for(i=0;i<node.n;i++) expandMini(node.node,begin+i*w,begin+(i+1)*w,cycle,out);
+  }
+}
+function miniEvents(ast,cycle){
+  var out=[]; expandMini(ast,0,1,cycle,out); return out;
+}
+function collectAtoms(node,out){
+  if(node.t==="atom") out.push(node.v);
+  else if(node.t==="seq"||node.t==="alt")
+    node.items.forEach(function(it){ collectAtoms(it,out); });
+  else if(node.t==="par")
+    node.parts.forEach(function(p){ collectAtoms(p,out); });
+  else if(node.t==="rep") collectAtoms(node.node,out);
+  return out;
+}
+function noteToMidi(tok){
+  if(/^-?\d+$/.test(tok)) return parseInt(tok,10);
+  var m=/^([a-gA-G])(#|b)?(-?\d)?$/.exec(tok);
+  if(!m) return null;
+  var pc=NOTE_BASE[m[1].toLowerCase()] + (m[2]==="#"?1:(m[2]==="b"?-1:0));
+  var oct=(m[3]!=null)?parseInt(m[3],10):4;
+  return pc+(oct+1)*12;
+}
+
+/* modifier values: number, "<a b c>" pattern, sine.range(a,b).slow(n) */
+function parseModValue(arg){
+  arg=arg.trim();
+  var q=/^"([^"]*)"$/.exec(arg) || /^'([^']*)'$/.exec(arg);
+  if(q) return {pattern:parseMini(q[1])};
+  var lfo=/^(sine|cosine)\s*\.\s*range\s*\(\s*([^,]+)\s*,\s*([^)]+)\)\s*(?:\.\s*slow\s*\(\s*([^)]+)\))?/.exec(arg);
+  if(lfo){
+    try{
+      return {lfo:{min:evalArith(lfo[2]),max:evalArith(lfo[3]),
+                   slow:lfo[4]?evalArith(lfo[4]):1,cos:lfo[1]==="cosine"}};
+    }catch(e){ return null; }
+  }
+  try{ return evalArith(arg); }catch(e){ return null; }
+}
+function resolveMod(val,cycle,frac,fallback){
+  if(val==null) return fallback;
+  if(typeof val==="number") return val;
+  if(val.pattern){
+    var evs=miniEvents(val.pattern,cycle), i, n;
+    for(i=0;i<evs.length;i++){
+      if(frac>=evs[i].begin && frac<evs[i].end){
+        n=parseFloat(evs[i].v);
+        return isNaN(n)?fallback:n;
+      }
+    }
+    if(evs.length){
+      n=parseFloat(evs[evs.length-1].v);
+      return isNaN(n)?fallback:n;
+    }
+    return fallback;
+  }
+  if(val.lfo){
+    var ph=((cycle+frac)/Math.max(0.01,val.lfo.slow))%1;
+    var s=val.lfo.cos
+      ? (Math.cos(ph*Math.PI*2)+1)/2
+      : (Math.sin(ph*Math.PI*2-Math.PI/2)+1)/2;
+    return val.lfo.min+(val.lfo.max-val.lfo.min)*s;
+  }
+  return fallback;
+}
+
+var KNOWN_MODS={gain:1,lpf:1,hpf:1,lpq:1,room:1,delay:1,delayfeedback:1,
+  crush:1,shape:1,distort:1,pan:1,speed:1,attack:1,release:1,slow:1,fast:1,vowel:1};
+function parseMods(rest,mods,warnings){
+  var i=0;
+  while(i<rest.length){
+    var m=/\.(\w+)\s*\(/.exec(rest.slice(i));
+    if(!m) break;
+    var name=m[1], start=i+m.index+m[0].length;
+    var depth=1, j=start, inStr=null;
+    while(j<rest.length && depth>0){
+      var ch=rest[j];
+      if(inStr){ if(ch===inStr) inStr=null; }
+      else if(ch==='"'||ch==="'") inStr=ch;
+      else if(ch==="(") depth++;
+      else if(ch===")") depth--;
+      j++;
+    }
+    if(depth>0) throw new LiveError("."+name+"( の括弧が閉じていないみたい");
+    var arg=rest.slice(start,j-1);
+    i=j;
+    if(name==="s"){
+      var q=/["']([^"']*)["']/.exec(arg);
+      if(q){
+        var w=q[1].trim().split(/\s+/)[0].replace(/[<>\[\]]/g,"");
+        if(WAVE_NAMES[w]) mods.wave=w;
+        else if(w) warnings.push("音色「"+w+"」は対応していないので triangle で鳴らすよ");
+      }
+      continue;
+    }
+    if(!KNOWN_MODS[name]){
+      warnings.push("."+name+"() は対応していないので無視するよ");
+      continue;
+    }
+    if(name==="vowel"||name==="delayfeedback") continue; /* approximated / ignored */
+    var val;
+    try{ val=parseModValue(arg); }
+    catch(e){ val=null; }
+    if(val==null){
+      warnings.push("."+name+"() の値が読めないので無視するよ");
+      continue;
+    }
+    if(name==="distort") name="shape";
+    mods[name]=val;
+  }
+}
+
+function parseProgram(code){
+  var warnings=[];
+  var src=String(code).replace(/\/\/[^\n]*/g,"");
+  var cps=0.5;
+  var tempoRe=/setcp([ms])\s*\(\s*([^)]*)\)/;
+  var tm=tempoRe.exec(src);
+  if(tm){
+    var v;
+    try{ v=evalArith(tm[2]); }
+    catch(e){ throw new LiveError("setcpm / setcps の数字が読めないよ"); }
+    cps=(tm[1]==="m") ? v/60 : v;
+    if(!(cps>0.05 && cps<4))
+      throw new LiveError("テンポが速すぎ／遅すぎるみたい（setcpm(BPM/4) の形で書いてね）");
+    src=src.replace(tempoRe,"");
+  }
+  var chunks=src.split("$:");
+  var layerSrcs=[];
+  if(chunks.length>1) layerSrcs=chunks.slice(1);
+  else if(/(note|s)\s*\(/.test(src)) layerSrcs=[src];
+  var layers=[];
+  layerSrcs.forEach(function(chunk){
+    chunk=chunk.trim();
+    if(!chunk) return;
+    var m=/(note|s)\s*\(\s*(?:"([^"]*)"|'([^']*)')\s*\)/.exec(chunk);
+    if(!m){ warnings.push("読めない行を1つ無視したよ"); return; }
+    var kind=(m[1]==="note")?"note":"drum";
+    var patStr=(m[2]!=null)?m[2]:m[3];
+    var ast=parseMini(patStr);
+    collectAtoms(ast,[]).forEach(function(tok){
+      if(kind==="note"){
+        if(noteToMidi(tok)==null)
+          throw new LiveError("音名「"+tok+"」が読めないよ（c4、eb3、f#4 の形で書いてね）");
+      }else if(!DRUM_NAMES[tok]){
+        var msg="「"+tok+"」は対応していないドラムなので無視するよ（bd cp sd hh oh rim）";
+        if(warnings.indexOf(msg)<0) warnings.push(msg);
+      }
+    });
+    var mods={wave:(kind==="note"?"triangle":"sample")};
+    parseMods(chunk.slice(m.index+m[0].length),mods,warnings);
+    layers.push({kind:kind,ast:ast,mods:mods,suffix:chunk.slice(m.index+m[0].length)});
+  });
+  if(!layers.length)
+    throw new LiveError("鳴らす行が見つからないよ。$: s(\"bd*4\") のような行を書いてみて");
+  return {cps:cps,layers:layers,warnings:warnings};
+}
+/* live-player-core:end */
+
+/* voices: everything routes through live buses so stop can silence tails */
+var liveBus=null, liveVerbBus=null, liveDelayBus=null;
+function liveBuses(){
+  var ac=ctx();
+  if(!liveBus){
+    liveBus=ac.createGain(); liveBus.gain.value=0.9; liveBus.connect(master);
+    liveVerbBus=ac.createGain(); liveVerbBus.connect(verbIn);
+    liveDelayBus=ac.createGain(); liveDelayBus.connect(delayIn);
+  }
+  return ac;
+}
+function liveChain(mods,cycle,frac){
+  var ac=liveBuses();
+  var input=ac.createGain(), node=input;
+  var hpf=resolveMod(mods.hpf,cycle,frac,0);
+  if(hpf>20){
+    var hf=ac.createBiquadFilter();
+    hf.type="highpass"; hf.frequency.value=Math.min(16000,hpf);
+    node.connect(hf); node=hf;
+  }
+  var lpf=resolveMod(mods.lpf,cycle,frac,0);
+  if(lpf>20){
+    var lf=ac.createBiquadFilter();
+    lf.type="lowpass";
+    lf.frequency.value=clampNum(lpf,40,18000);
+    lf.Q.value=clampNum(resolveMod(mods.lpq,cycle,frac,0.7),0.5,18);
+    node.connect(lf); node=lf;
+  }
+  var shape=resolveMod(mods.shape,cycle,frac,0);
+  if(shape>0){
+    var sw=ac.createWaveShaper();
+    sw.curve=distCurve(Math.min(0.95,shape)); sw.oversample="2x";
+    node.connect(sw); node=sw;
+  }
+  var crush=resolveMod(mods.crush,cycle,frac,0);
+  if(crush>0){
+    var cw=ac.createWaveShaper();
+    cw.curve=crushCurve(clampNum(crush,1,16)); cw.oversample="2x";
+    node.connect(cw); node=cw;
+  }
+  var out=node;
+  if(ac.createStereoPanner){
+    var pan=ac.createStereoPanner();
+    pan.pan.value=clampNum(resolveMod(mods.pan,cycle,frac,0.5)*2-1,-1,1);
+    node.connect(pan); out=pan;
+  }
+  out.connect(liveBus);
+  var room=resolveMod(mods.room,cycle,frac,0);
+  if(room>0){
+    var rg=ac.createGain(); rg.gain.value=Math.min(1.2,room)*0.85;
+    out.connect(rg); rg.connect(liveVerbBus);
+  }
+  var delay=resolveMod(mods.delay,cycle,frac,0);
+  if(delay>0){
+    var dg=ac.createGain(); dg.gain.value=Math.min(1.2,delay)*0.85;
+    out.connect(dg); dg.connect(liveDelayBus);
+  }
+  return input;
+}
+function liveNote(tok,t,evDur,mods,cycle,frac){
+  var midi=noteToMidi(tok);
+  if(midi==null) return;
+  var ac=liveBuses(), freq=midiFreq(midi);
+  var wave=mods.wave||"triangle";
+  var gain=resolveMod(mods.gain,cycle,frac,0.35);
+  var attack=Math.max(0.002,resolveMod(mods.attack,cycle,frac,wave==="piano"?0.003:0.006));
+  var release=Math.max(0.03,resolveMod(mods.release,cycle,frac,0.12));
+  var peak=Math.min(0.9,Math.abs(gain))*
+    ((wave==="sawtooth"||wave==="square"||wave==="supersaw")?0.42:0.55);
+  peak=Math.max(0.0002,peak);
+  var g=ac.createGain();
+  g.connect(liveChain(mods,cycle,frac));
+  var oscs=[];
+  function addOsc(type,f,detune,level){
+    var o=ac.createOscillator();
+    o.type=type; o.frequency.value=f;
+    if(detune) o.detune.value=detune;
+    if(level!=null){
+      var og=ac.createGain(); og.gain.value=level;
+      o.connect(og); og.connect(g);
+    }else o.connect(g);
+    oscs.push(o);
+  }
+  var total;
+  if(wave==="piano"){
+    addOsc("triangle",freq,0,1);
+    addOsc("sine",freq*2,0,0.35);
+    addOsc("sine",freq*3,0,0.12);
+    total=Math.min(1.8,Math.max(evDur,0.9)+release);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(peak,t+attack);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+total);
+  }else{
+    if(wave==="supersaw"){
+      addOsc("sawtooth",freq,-11,0.5);
+      addOsc("sawtooth",freq,0,0.6);
+      addOsc("sawtooth",freq,11,0.5);
+    }else addOsc(wave,freq,0,null);
+    var sustainEnd=t+Math.max(evDur,attack+0.03);
+    var decayT=Math.min(sustainEnd,t+attack+0.12);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(peak,t+attack);
+    if(decayT>t+attack)
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002,peak*0.78),decayT);
+    g.gain.setValueAtTime(Math.max(0.0002,peak*0.78),sustainEnd);
+    g.gain.exponentialRampToValueAtTime(0.0001,sustainEnd+release);
+    total=(sustainEnd-t)+release;
+  }
+  oscs.forEach(function(o){ o.start(t); o.stop(t+total+0.1); });
+}
+function liveDrum(name,t,mods,cycle,frac){
+  if(!DRUM_NAMES[name]) return;
+  var ac=liveBuses();
+  var gain=Math.abs(resolveMod(mods.gain,cycle,frac,0.8));
+  var speed=clampNum(resolveMod(mods.speed,cycle,frac,1),0.25,4);
+  var input=liveChain(mods,cycle,frac);
+  function env(peak,dur,attack){
+    var g=ac.createGain();
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,peak),t+(attack||0.002));
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    g.connect(input);
+    return g;
+  }
+  function noise(peak,dur,type,freq,q,when){
+    var tt=(when!=null)?when:t;
+    var src=ac.createBufferSource();
+    src.buffer=noiseBuf; src.loop=true; src.playbackRate.value=speed;
+    var f=ac.createBiquadFilter();
+    f.type=type; f.frequency.value=freq; f.Q.value=q||0.7;
+    var g=ac.createGain();
+    g.gain.setValueAtTime(0.0001,tt);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,peak),tt+0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001,tt+dur);
+    src.connect(f); f.connect(g); g.connect(input);
+    src.start(tt); src.stop(tt+dur+0.05);
+  }
+  if(name==="bd"){
+    var o=ac.createOscillator(); o.type="sine";
+    o.frequency.setValueAtTime(150*speed,t);
+    o.frequency.exponentialRampToValueAtTime(45*speed,t+0.12);
+    o.connect(env(0.85*gain,0.3,0.003));
+    o.start(t); o.stop(t+0.35);
+  }else if(name==="cp"){
+    noise(0.4*gain,0.09,"bandpass",1300,1.4,t);
+    noise(0.45*gain,0.09,"bandpass",1300,1.4,t+0.018);
+    noise(0.5*gain,0.22,"bandpass",1200,1.2,t+0.036);
+  }else if(name==="sd"){
+    noise(0.5*gain,0.16,"highpass",1700,0.7);
+    var o2=ac.createOscillator(); o2.type="triangle";
+    o2.frequency.value=195*speed;
+    o2.connect(env(0.32*gain,0.1,0.002));
+    o2.start(t); o2.stop(t+0.14);
+  }else if(name==="hh"){
+    noise(0.5*gain,0.05,"highpass",7600,0.7);
+  }else if(name==="oh"){
+    noise(0.48*gain,0.36,"highpass",7200,0.7);
+  }else if(name==="rim"){
+    noise(0.35*gain,0.05,"bandpass",3200*speed,2);
+    [1720,2470].forEach(function(f,i){
+      var o3=ac.createOscillator(); o3.type="sine";
+      o3.frequency.value=f*speed;
+      o3.connect(env((i?0.18:0.3)*gain,0.07,0.001));
+      o3.start(t); o3.stop(t+0.1);
+    });
+  }
+}
+
+var LIVE_PRESETS=[
+  {name:"基本形",code:
+`// 基本形：数字や音名を変えてみて
+setcpm(132/4)
+
+$: s("bd*4")
+$: s("~ cp ~ cp").gain(0.4)
+$: s("hh*8").gain(0.2)
+$: note("d2*16").s("sawtooth").lpf(600).gain(0.35)
+$: note("<d4 f4 a4 g4>").s("triangle").room(0.4).gain(0.25)`},
+  {name:"機械生命体の圧",code:
+`// 機械生命体の圧 - original pattern
+setcpm(147/4)
+
+$: s("bd*4").shape(0.35).gain(0.9)
+$: s("~ cp ~ cp").room(0.25).gain(0.5)
+$: s("hh*16").hpf(6000).gain(0.2)
+$: s("~ oh ~ oh ~ oh ~ [oh oh]").gain(0.32)
+$: s("rim ~ ~ rim ~ rim ~ ~").speed("<1 1.5 0.75 2>").crush(6).pan("<0.2 0.8>").gain(0.45)
+
+$: note("d1*16").s("sawtooth")
+  .lpf(sine.range(250, 1400).slow(8)).lpq(8)
+  .shape(0.25).gain(0.42)
+
+$: note("~ [d3,f3,ab3] ~ ~ [d3,f3,ab3] ~ [eb3,g3,bb3] ~")
+  .s("square").crush(8).room(0.45).gain(0.26)
+
+$: note("<[d5 ~ ~ a4] [f4 ~ eb4 ~]>")
+  .s("piano").room(0.6).delay(0.35).gain(0.34)
+
+$: note("<d4 f4 ab4 g4>").s("sine").vowel("<a o e i>")
+  .attack(0.2).release(0.8).room(0.7).gain(0.16)`},
+  {name:"有機メロディック",code:
+`// 有機メロディック
+setcpm(126/4)
+
+$: s("bd*4").gain(0.8)
+$: s("~ cp ~ cp").room(0.3).gain(0.45)
+$: s("hh*8").gain(0.22)
+$: s("~ oh ~ oh ~ oh ~ oh").gain(0.3)
+
+$: note("a1 ~ a1 ~ f1 ~ g1 ~").s("sawtooth").lpf(650).gain(0.45)
+$: note("<[a3,c4,e4] [f3,a3,c4] [c4,e4,g4] [g3,b3,d4]>")
+  .s("triangle").attack(0.05).release(0.8).room(0.5).gain(0.24)
+$: note("e5 ~ c5 d5 e5 ~ g5 e5").s("piano")
+  .delay(0.3).room(0.5).gain(0.36)
+$: note("a4 c5 e5 a5 e5 c5 d5 e5").s("square")
+  .lpf(1800).gain(0.1)`},
+  {name:"工場ボス",code:
+`// 工場ボス
+setcpm(152/4)
+
+$: s("bd*4").shape(0.55).gain(0.85)
+$: s("~ sd ~ sd").crush(5).room(0.2).gain(0.55)
+$: s("hh*16").hpf(7000).gain(0.16)
+$: s("rim ~ rim ~ ~ rim ~ [rim rim]").speed("<1 2 0.75 1.5>")
+  .crush(5).pan("<0.15 0.85>").gain(0.5)
+
+$: note("eb1*16").s("sawtooth")
+  .lpf(sine.range(200, 1200).slow(6)).lpq(10)
+  .shape(0.35).gain(0.42)
+$: note("[eb3,gb3,a3] ~ ~ [eb3,gb3,a3] ~ [d3,f3,ab3] ~ ~")
+  .s("square").crush(6).room(0.35).gain(0.28)
+$: note("<~ ~ [eb6 d6] ~>").s("sine")
+  .delay(0.4).room(0.5).gain(0.12)`},
+  {name:"荘厳な最終ボス",code:
+`// 荘厳な最終ボス
+setcpm(132/4)
+
+$: s("bd*4").shape(0.25).gain(0.85)
+$: s("~ cp ~ cp").room(0.4).gain(0.45)
+$: s("hh*8").gain(0.2)
+
+$: note("<c2*8 ab1*8 eb2*8 bb1*8>").s("sawtooth")
+  .lpf(700).gain(0.4)
+$: note("<[c3,eb3,g3] [ab2,c3,eb3] [eb3,g3,bb3] [bb2,d3,f3]>")
+  .s("supersaw").lpf(1200).attack(0.4).release(1.2)
+  .room(0.8).gain(0.16)
+$: note("<[g4 ~ eb4 ~] [f4 ~ d4 ~] [eb4 ~ bb3 ~] [d4 ~ f4 ~]>")
+  .s("piano").room(0.65).delay(0.35).gain(0.36)
+$: note("<c4 eb4 g4 bb3>").s("sine").vowel("<a o e a>")
+  .attack(0.3).release(1).room(0.85).gain(0.15)`},
+  {name:"深海ミニマル",code:
+`// 深海ミニマル
+setcpm(120/4)
+
+$: s("bd*4").shape(0.15).gain(0.75)
+$: s("~ hh ~ hh").gain(0.18)
+$: s("rim ~ ~ ~ ~ ~ rim ~").speed("<0.75 1 1.5>")
+  .pan("<0.2 0.8>").room(0.6).gain(0.32)
+
+$: note("f1 ~ ~ f1 ~ ~ ab1 ~").s("sine").gain(0.65)
+$: note("[f3,ab3,c4]").s("triangle")
+  .attack(1).release(2).room(0.8).gain(0.14).slow(2)
+$: note("<f5 c5 eb5 c5>").s("sine")
+  .delay(0.5).delayfeedback(0.55).room(0.85).gain(0.18)`}
+];
+
+/* button player: presets expanded to a 4-bar x 16-step grid per layer */
+var PRESET_LABELS=[
+  ["キック","クラップ","ハイハット","ベース","メロディ"],
+  ["キック","クラップ","ハイハット","オープンハット","金属音","ベース","スタブ","ピアノ","声風シンセ"],
+  ["キック","クラップ","ハイハット","オープンハット","ベース","コード","ピアノ","アルペジオ"],
+  ["キック","スネア","ハイハット","金属音","ベース","スタブ","高音ピング"],
+  ["キック","クラップ","ハイハット","ベース","パッド","ピアノ","声風シンセ"],
+  ["キック","ハイハット","金属音","サブベース","パッド","ソナー"]
+];
+function layerColor(label){
+  if(label.indexOf("キック")===0) return "#c6f24e";
+  if(label.indexOf("クラップ")===0||label.indexOf("スネア")===0) return "#ff7a9c";
+  if(label.indexOf("オープンハット")===0) return "#8ff0ff";
+  if(label.indexOf("ハイハット")===0) return "#4fd8e8";
+  if(label.indexOf("金属音")===0) return "#ffb454";
+  if(label.indexOf("ベース")>=0) return "#ff9f43";
+  if(label.indexOf("スタブ")===0) return "#ff7a9c";
+  if(label.indexOf("コード")===0||label.indexOf("パッド")===0) return "#b79cff";
+  if(label.indexOf("ピアノ")===0) return "#4fd8e8";
+  if(label.indexOf("声風")===0) return "#ff9ec4";
+  if(label.indexOf("ソナー")===0||label.indexOf("高音")===0) return "#7ee8fa";
+  return "#c6f24e";
+}
+
+var presetSelect=document.getElementById("presetSelect");
+var playerPlayBtn=document.getElementById("playerPlay");
+var playerStatusEl=document.getElementById("playerStatus");
+var playerPosEl=document.getElementById("playerPos");
+var playerGridEl=document.getElementById("playerGrid");
+var bpmSlider=document.getElementById("playerBpm");
+var bpmOutEl=document.getElementById("playerBpmOut");
+var followBtn=document.getElementById("followToggle");
+var barTabEls=Array.prototype.slice.call(document.querySelectorAll(".bar-tab"));
+var liveDots=[];
+(function(){
+  var stepsEl=document.getElementById("liveSteps");
+  for(var i=0;i<16;i++){
+    var d=document.createElement("div");
+    d.className="live-dot"+(i%4===0?" beat":"");
+    stepsEl.appendChild(d);
+    liveDots.push(d);
+  }
+})();
+
+var live={
+  playing:false, presetIdx:0, state:null, bpm:132,
+  editBar:0, follow:true, editMode:"toggle", selected:null,
+  recOn:false, recLayerIdx:-1, undoStack:[], lastWrite:null, stepHistory:[],
+  bar:0, step:0, totalBar:0, nextTime:0, timer:null, queue:[],
+  curBar:-1, curStep:-1
+};
+var cellEls=[]; /* [layer][step] buttons for the editing bar */
+var playerCodeText="";
+
+function setPlayerStatus(msg,kind){
+  playerStatusEl.textContent=msg;
+  playerStatusEl.className="live-status"+(kind?" "+kind:"");
+}
+function setFollow(on){
+  live.follow=on;
+  followBtn.setAttribute("aria-pressed",on?"true":"false");
+  followBtn.textContent="追従 "+(on?"ON":"OFF");
+}
+
+/* expand one parsed layer to events within a single cycle (bar) */
+function layerEventsForCycle(layer,cycle){
+  var slow=clampNum(resolveMod(layer.mods.slow,cycle,0,1),0.25,16);
+  var fast=clampNum(resolveMod(layer.mods.fast,cycle,0,1),0.25,16);
+  var evs=[];
+  if(slow>1){
+    var block=Math.floor(cycle/slow);
+    var phase=cycle-block*slow;
+    miniEvents(layer.ast,block).forEach(function(ev){
+      var b=ev.begin*slow-phase;
+      if(b>=0 && b<1) evs.push({begin:b,end:ev.end*slow-phase,v:ev.v});
+    });
+  }else if(fast>1 || slow<1){
+    var reps=Math.round(clampNum(fast/Math.max(slow,0.01),1,16));
+    for(var k=0;k<reps;k++){
+      miniEvents(layer.ast,cycle*reps+k).forEach(function(ev){
+        evs.push({begin:(k+ev.begin)/reps,end:(k+ev.end)/reps,v:ev.v});
+      });
+    }
+  }else{
+    miniEvents(layer.ast,cycle).forEach(function(ev){
+      evs.push({begin:ev.begin,end:ev.end,v:ev.v});
+    });
+  }
+  return evs;
+}
+
+function buildState(presetIdx){
+  var preset=LIVE_PRESETS[presetIdx];
+  var prog=parseProgram(preset.code);
+  var labels=PRESET_LABELS[presetIdx]||[];
+  var layers=prog.layers.map(function(layer,li){
+    var cells=[];
+    for(var b=0;b<4;b++){
+      var row=[];
+      for(var s=0;s<16;s++) row.push(null);
+      cells.push(row);
+      layerEventsForCycle(layer,b).forEach(function(ev){
+        var step=Math.round(ev.begin*16);
+        if(step<0||step>15) return;
+        if(Math.abs(ev.begin*16-step)>0.02) return;
+        var dur=Math.max(1,Math.round((ev.end-ev.begin)*16));
+        var cell=row[step];
+        if(!cell){ cell={tokens:[],dur:dur}; row[step]=cell; }
+        if(cell.tokens.indexOf(ev.v)<0) cell.tokens.push(ev.v);
+        if(dur>cell.dur) cell.dur=dur;
+      });
+    }
+    var label=labels[li]||("レイヤー"+(li+1));
+    var firstTok="";
+    outer:
+    for(var bb=0;bb<4;bb++) for(var ss=0;ss<16;ss++)
+      if(cells[bb][ss]){ firstTok=cells[bb][ss].tokens.join(","); break outer; }
+    var sub=(layer.kind==="drum")
+      ? firstTok
+      : ((layer.mods.wave||"triangle")+"・"+firstTok);
+    return {
+      label:label, sub:sub, kind:layer.kind, mods:layer.mods,
+      suffix:layer.suffix||"", cells:cells, enabled:true,
+      color:layerColor(label)
+    };
+  });
+  return {bpm:Math.round(prog.cps*240), layers:layers};
+}
+
+/* nearest existing cell (for adding a note that fits the layer) */
+function nearestCell(layer,bar,step){
+  var best=null,bestDist=1e9;
+  for(var b=0;b<4;b++) for(var s=0;s<16;s++){
+    var cell=layer.cells[b][s];
+    if(!cell) continue;
+    var dist=Math.abs(b-bar)*16+Math.abs(s-step);
+    if(dist<bestDist){ bestDist=dist; best=cell; }
+  }
+  return best;
+}
+function addCell(layer,bar,step){
+  if(layer.cells[bar][step]) return layer.cells[bar][step];
+  var near=nearestCell(layer,bar,step);
+  var cell=near
+    ? {tokens:near.tokens.slice(),
+       dur:(layer.kind==="drum")?1:clampNum(near.dur,1,8)}
+    : {tokens:[layer.kind==="drum"?"bd":"c4"],dur:1};
+  layer.cells[bar][step]=cell;
+  return cell;
+}
+function findLayer(name){
+  var layers=live.state.layers;
+  for(var i=0;i<layers.length;i++)
+    if(layers[i].label.indexOf(name)===0) return layers[i];
+  return null;
+}
+function setLayersEnabled(names,only){
+  live.state.layers.forEach(function(layer){
+    var hit=names.some(function(n){ return layer.label.indexOf(n)===0; });
+    layer.enabled=only?hit:!hit;
+  });
+}
+function fillLayer(name,steps){
+  var layer=findLayer(name);
+  if(!layer) return;
+  layer.enabled=true;
+  for(var b=0;b<4;b++) steps.forEach(function(s){ addCell(layer,b,s); });
+}
+
+/* per-preset hints: one tap applies the experiment */
+var PRESET_HINTS=[
+  [
+    {title:"キックを消してみる",btn:"キックを消す",
+     desc:"四つ打ちが土台。消すと、急に「前に進む力」がなくなるのが分かる。",
+     apply:function(){ setLayersEnabled(["キック"],false); }},
+    {title:"ハットを16分全部に増やす",btn:"ハットを埋める",
+     desc:"8分刻みだったハットを全ステップに。忙しくなって、疾走感が出る。",
+     apply:function(){ fillLayer("ハイハット",[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]); }},
+    {title:"ベースを小節ごとに動かす",btn:"ベースを動かす",
+     desc:"同じ音の繰り返しから、d→f→d→g と動かすだけで曲らしくなる。",
+     apply:function(){
+       var bass=findLayer("ベース"), roots=["d2","f2","d2","g2"];
+       if(!bass) return;
+       bass.enabled=true;
+       for(var b=0;b<4;b++) for(var s=0;s<16;s++)
+         if(bass.cells[b][s]) bass.cells[b][s].tokens=[roots[b]];
+     }}
+  ],
+  [
+    {title:"金属音を消してみる",btn:"金属音を消す",
+     desc:"rimの金属音が工場感の正体。消すと、ただの速いテクノに近づく。",
+     apply:function(){ setLayersEnabled(["金属音"],false); }},
+    {title:"ピアノと声風シンセだけ残す",btn:"2つだけ残す",
+     desc:"圧の裏に隠れていた荘厳な部分だけが残る。同じ曲とは思えないはず。",
+     apply:function(){ setLayersEnabled(["ピアノ","声風シンセ"],true); }},
+    {title:"BPM147を120に落とす",btn:"BPMを120に",
+     desc:"同じパターンでも、テンポだけで圧がどう変わるか聴いてみて。",
+     apply:function(){ live.bpm=120; }}
+  ],
+  [
+    {title:"ピアノを消してみる",btn:"ピアノを消す",
+     desc:"メロディが消えると、クラブ寄りのループになる。ピアノが「歌」だったと分かる。",
+     apply:function(){ setLayersEnabled(["ピアノ"],false); }},
+    {title:"コードだけ残す",btn:"コードだけ残す",
+     desc:"Am–F–C–Gの進行だけ。切なさの骨格はここにある。",
+     apply:function(){ setLayersEnabled(["コード"],true); }},
+    {title:"ハットを引いて生っぽさを聴く",btn:"ハットを消す",
+     desc:"ハイハットとオープンハットを消すと、ライブバンドっぽい隙間が出る。",
+     apply:function(){ setLayersEnabled(["ハイハット","オープンハット"],false); }}
+  ],
+  [
+    {title:"スタブを消してみる",btn:"スタブを消す",
+     desc:"不協和な和音の刺しが消えると、硬さが一段落ちる。",
+     apply:function(){ setLayersEnabled(["スタブ"],false); }},
+    {title:"金属音を増やす",btn:"金属音を足す",
+     desc:"空いている裏のステップにrimを足す。工場の機械が増えた感じになる。",
+     apply:function(){ fillLayer("金属音",[2,6,10,14]); }},
+    {title:"キックとベースだけで圧を聴く",btn:"2つだけ残す",
+     desc:"歪んだキックと16分ベースだけ。これが「圧」の最小構成。",
+     apply:function(){ setLayersEnabled(["キック","ベース"],true); }}
+  ],
+  [
+    {title:"声風シンセを消してみる",btn:"声風を消す",
+     desc:"遠くで歌っているような層が消えると、荘厳さが少し近づく。",
+     apply:function(){ setLayersEnabled(["声風シンセ"],false); }},
+    {title:"ピアノだけ残す",btn:"ピアノだけ残す",
+     desc:"進行をなぞるピアノだけ。最終ボスの曲が、静かなピアノ曲になる。",
+     apply:function(){ setLayersEnabled(["ピアノ"],true); }},
+    {title:"パッドを引いて骨格を見る",btn:"パッドを消す",
+     desc:"広がりを作っていたパッドを消すと、ベースとピアノの骨格が見える。",
+     apply:function(){ setLayersEnabled(["パッド"],false); }}
+  ],
+  [
+    {title:"ソナーを消してみる",btn:"ソナーを消す",
+     desc:"ピングが消えると、ほぼ無音に近づく。引き算の曲だと分かる。",
+     apply:function(){ setLayersEnabled(["ソナー"],false); }},
+    {title:"キックを引いてみる",btn:"キックを消す",
+     desc:"四つ打ちがなくなると、拍の手がかりが消えて漂う感じになる。",
+     apply:function(){ setLayersEnabled(["キック"],false); }},
+    {title:"ソナーを1つだけ足す",btn:"1つ足す",
+     desc:"3小節目の真ん中にピングを1つ。音数が少ない曲では、1音で景色が変わる。",
+     apply:function(){
+       var sonar=findLayer("ソナー");
+       if(!sonar) return;
+       sonar.enabled=true;
+       sonar.cells[2][8]={tokens:["eb5"],dur:4};
+     }}
+  ]
+];
+
+/* pitch editing: scale per preset (tonic pitch-class + semitone steps) */
+var PRESET_SCALES=[
+  {name:"Dマイナー",tonic:2,steps:[0,2,3,5,7,8,10]},
+  {name:"Dマイナー",tonic:2,steps:[0,2,3,5,7,8,10]},
+  {name:"Aマイナー",tonic:9,steps:[0,2,3,5,7,8,10]},
+  {name:"E♭マイナー",tonic:3,steps:[0,2,3,5,7,8,10]},
+  {name:"Cマイナー",tonic:0,steps:[0,2,3,5,7,8,10]},
+  {name:"Fマイナー",tonic:5,steps:[0,2,3,5,7,8,10]}
+];
+var FLAT_NAMES=["c","db","d","eb","e","f","gb","g","ab","a","bb","b"];
+function flatNoteName(m){ return FLAT_NAMES[((m%12)+12)%12]+(Math.floor(m/12)-1); }
+function selectedCell(){
+  if(!live.selected||!live.state) return null;
+  var layer=live.state.layers[live.selected.li];
+  if(!layer) return null;
+  /* cell may be null: an empty pitched cell selected for keyboard placement */
+  var cell=layer.cells[live.selected.bar][live.selected.step];
+  return {layer:layer,cell:cell};
+}
+function clearSelection(){
+  live.selected=null;
+  var ed=document.getElementById("pitchEditor");
+  if(ed) ed.hidden=true;
+  document.body.classList.remove("kbd-open");
+}
+var kbdBaseOct=4;
+var WHITE_PCS=[0,2,4,5,7,9,11];
+function refreshPitchEditor(){
+  var ed=document.getElementById("pitchEditor");
+  var sel=selectedCell();
+  if(!sel){ ed.hidden=true; document.body.classList.remove("kbd-open"); return; }
+  var layer=sel.layer, cell=sel.cell;
+  var rootMidi=cell?noteToMidi(cell.tokens[0]):null;
+  ed.hidden=false;
+  document.body.classList.add("kbd-open");
+  document.getElementById("pitchTitle").textContent=
+    layer.label+" "+(live.selected.bar+1)+"-"+(live.selected.step+1);
+  document.getElementById("pitchCurrent").textContent=cell
+    ? cell.tokens.join(" ")+(cell.tokens.length>1?"（和音）":"")
+    : "空き";
+  var scale=PRESET_SCALES[live.presetIdx]||PRESET_SCALES[0];
+  document.getElementById("pitchScaleLabel").textContent=scale.name;
+  var inScale={};
+  scale.steps.forEach(function(s){ inScale[(scale.tonic+s)%12]=1; });
+  var chordPcs={};
+  if(cell) cell.tokens.forEach(function(t){ chordPcs[noteToMidi(t)]=1; });
+  var kbd=document.getElementById("pianoKbd");
+  kbd.innerHTML="";
+  var whites=[];
+  for(var o=0;o<2;o++) WHITE_PCS.forEach(function(pc){
+    whites.push((kbdBaseOct+o+1)*12+pc);
+  });
+  whites.push((kbdBaseOct+3)*12);
+  var nW=whites.length;
+  whites.forEach(function(m,i){
+    var b=document.createElement("button");
+    b.className="wkey"+(inScale[m%12]?"":" out")+(m===rootMidi?" current":"")+(chordPcs[m]&&m!==rootMidi?" chord":"");
+    b.style.left=(i*100/nW)+"%";
+    b.style.width=(100/nW)+"%";
+    b.innerHTML="<span>"+flatNoteName(m)+"</span>";
+    b.setAttribute("aria-label","音程を "+flatNoteName(m)+" にする");
+    b.addEventListener("click",function(){ pressKey(m); });
+    kbd.appendChild(b);
+  });
+  whites.forEach(function(m,i){
+    if(i===nW-1) return;
+    var pc=m%12;
+    if(pc===4||pc===11) return;
+    var bm=m+1;
+    var b=document.createElement("button");
+    b.className="bkey"+(inScale[bm%12]?"":" out")+(bm===rootMidi?" current":"")+(chordPcs[bm]&&bm!==rootMidi?" chord":"");
+    b.style.left="calc("+((i+1)*100/nW)+"% - "+(100/nW*0.32)+"%)";
+    b.style.width=(100/nW*0.64)+"%";
+    b.innerHTML="<span>"+flatNoteName(bm)+"</span>";
+    b.setAttribute("aria-label","音程を "+flatNoteName(bm)+" にする");
+    b.addEventListener("click",function(){ pressKey(bm); });
+    kbd.appendChild(b);
+  });
+  document.getElementById("octLabel").textContent="C"+kbdBaseOct+"–C"+(kbdBaseOct+2);
+}
+function pressKey(midi){
+  var sel=selectedCell();
+  if(!sel) return;
+  if(!sel.cell){
+    /* empty cell: the pressed key places a note here */
+    var near=nearestCell(sel.layer,live.selected.bar,live.selected.step);
+    var cell={tokens:[flatNoteName(midi)],
+              dur:near?clampNum(near.dur,1,8):1};
+    sel.layer.cells[live.selected.bar][live.selected.step]=cell;
+    renderGrid();
+    updateCode();
+    refreshPitchEditor();
+    previewCell(sel.layer,cell,live.selected.bar,live.selected.step);
+    setPlayerStatus(sel.layer.label+" + "+cell.tokens.join(","),"ok");
+    return;
+  }
+  var rootMidi=noteToMidi(sel.cell.tokens[0]);
+  if(midi===rootMidi){ previewCell(sel.layer,sel.cell,live.selected.bar,live.selected.step); return; }
+  transposeSelected(midi-rootMidi);
+}
+function transposeSelected(delta){
+  var sel=selectedCell();
+  if(!sel||!sel.cell||!delta) return;
+  var midis=sel.cell.tokens.map(noteToMidi);
+  var moved=midis.map(function(m){ return m+delta; });
+  if(moved.some(function(m){ return m<21||m>96; })){
+    setPlayerStatus("範囲外","err");
+    return;
+  }
+  sel.cell.tokens=moved.map(flatNoteName);
+  renderGrid();
+  updateCode();
+  refreshPitchEditor();
+  previewCell(sel.layer,sel.cell,live.selected.bar,live.selected.step);
+  setPlayerStatus(sel.layer.label+" → "+sel.cell.tokens.join(","),"ok");
+}
+function setEditMode(mode){
+  live.editMode=mode;
+  document.getElementById("modeToggle").setAttribute("aria-pressed",mode==="toggle"?"true":"false");
+  document.getElementById("modePitch").setAttribute("aria-pressed",mode==="pitch"?"true":"false");
+  document.getElementById("modePlay").setAttribute("aria-pressed",mode==="play"?"true":"false");
+  if(mode!=="pitch") clearSelection();
+  if(mode==="play") showPlayPanel();
+  else hidePlayPanel();
+  renderGrid();
+}
+function handlePitchTap(layer,li,bar,step){
+  if(live.follow) setFollow(false);
+  if(layer.kind==="drum"){
+    setPlayerStatus(layer.label+"：音程なし","err");
+    return;
+  }
+  /* empty cell stays empty until a piano key is pressed */
+  var cell=layer.cells[bar][step];
+  live.selected={li:li,bar:bar,step:step};
+  var refCell=cell||nearestCell(layer,bar,step);
+  var refMidi=refCell?noteToMidi(refCell.tokens[0]):60;
+  kbdBaseOct=clampNum(Math.floor(refMidi/12)-2,0,6);
+  renderGrid();
+  refreshPitchEditor();
+  if(cell&&!live.playing) previewCell(layer,cell,bar,step);
+  setPlayerStatus(cell?layer.label+" "+cell.tokens.join(","):layer.label+" 空き","ok");
+}
+function cellText(layer,cell){
+  if(!cell||layer.kind==="drum") return "";
+  return cell.tokens[0]+(cell.tokens.length>1?"+":"");
+}
+function cellAria(layer,bar,step,cell){
+  var where=layer.label+" "+(bar+1)+"小節目 "+(step+1)+"ステップ目";
+  return cell
+    ? where+": "+cell.tokens.join(",")+"（ドラッグで移動）"
+    : where+": 空き"+(layer.kind==="drum"
+        ? "（タップで音を足す）"
+        : "（タップで鍵盤から音を置く）");
+}
+function paintBarTabs(){
+  barTabEls.forEach(function(tab,i){
+    tab.setAttribute("aria-pressed",i===live.editBar?"true":"false");
+    tab.classList.toggle("playing-bar",live.playing&&i===live.curBar);
+  });
+}
+function paintNow(){
+  cellEls.forEach(function(row){
+    row.forEach(function(btn){ btn.classList.remove("now"); });
+  });
+  if(live.playing&&live.editBar===live.curBar&&live.curStep>=0){
+    cellEls.forEach(function(row){
+      if(row[live.curStep]) row[live.curStep].classList.add("now");
+    });
+  }
+}
+function renderGrid(){
+  playerGridEl.innerHTML="";
+  cellEls=[];
+  var bar=live.editBar;
+  live.state.layers.forEach(function(layer,li){
+    var row=document.createElement("div");
+    row.className="layer-row"+(layer.enabled?"":" off");
+    row.style.setProperty("--lc",layer.color);
+    var head=document.createElement("div");
+    head.className="layer-head";
+    var name=document.createElement("div");
+    name.className="layer-name";
+    name.textContent=layer.label;
+    var sub=document.createElement("div");
+    sub.className="layer-sub";
+    sub.textContent=layer.sub;
+    var toggle=document.createElement("button");
+    toggle.className="layer-toggle";
+    toggle.textContent=layer.enabled?"ON":"OFF";
+    toggle.setAttribute("aria-pressed",layer.enabled?"true":"false");
+    toggle.setAttribute("aria-label",layer.label+" をON/OFFする");
+    toggle.addEventListener("click",function(){
+      layer.enabled=!layer.enabled;
+      row.classList.toggle("off",!layer.enabled);
+      toggle.textContent=layer.enabled?"ON":"OFF";
+      toggle.setAttribute("aria-pressed",layer.enabled?"true":"false");
+      updateCode();
+      setPlayerStatus(layer.label+" "+(layer.enabled?"ON":"OFF"),"ok");
+    });
+    head.appendChild(name);
+    head.appendChild(sub);
+    head.appendChild(toggle);
+    var steps=document.createElement("div");
+    steps.className="player-steps";
+    cellEls[li]=[];
+    for(var s=0;s<16;s++){
+      (function(s){
+        var cell=layer.cells[bar][s];
+        var btn=document.createElement("button");
+        var isSel=live.selected&&live.selected.li===li&&
+          live.selected.bar===bar&&live.selected.step===s;
+        btn.className="step-cell"+(s%4===0?" beat":"")+(cell?" on":"")+(isSel?" selected":"");
+        btn.textContent=cellText(layer,cell);
+        btn.setAttribute("aria-pressed",cell?"true":"false");
+        btn.setAttribute("aria-label",cellAria(layer,bar,s,cell));
+        btn.addEventListener("pointerdown",function(e){
+          startCellDrag(e,layer,li,bar,s);
+        });
+        btn.addEventListener("click",function(){
+          if(Date.now()<suppressClickUntil) return;
+          var cur=layer.cells[bar][s];
+          /* empty pitched cell: open the keyboard in any mode
+             (except keyboard-performance mode, which has its own) */
+          if(live.editMode==="pitch"||
+             (live.editMode==="toggle"&&layer.kind!=="drum"&&!cur))
+            handlePitchTap(layer,li,bar,s);
+          else toggleCell(layer,bar,s,btn);
+        });
+        steps.appendChild(btn);
+        cellEls[li][s]=btn;
+      })(s);
+    }
+    row.appendChild(head);
+    row.appendChild(steps);
+    playerGridEl.appendChild(row);
+  });
+  paintBarTabs();
+  paintNow();
+}
+function restoreLiveBuses(){
+  var ac=liveBuses();
+  [liveBus,liveVerbBus,liveDelayBus].forEach(function(b){
+    b.gain.cancelScheduledValues(ac.currentTime);
+    b.gain.setTargetAtTime(b===liveBus?0.9:1,ac.currentTime,0.02);
+  });
+  return ac;
+}
+function previewCell(layer,cell,bar,step){
+  var ac=restoreLiveBuses();
+  var t=ac.currentTime+0.02;
+  cell.tokens.forEach(function(tok){
+    if(layer.kind==="drum") liveDrum(tok,t,layer.mods,bar,step/16);
+    else liveNote(tok,t,0.4,layer.mods,bar,step/16);
+  });
+}
+function toggleCell(layer,bar,step,btn){
+  if(live.follow&&live.editMode!=="play") setFollow(false);
+  var cell=layer.cells[bar][step];
+  if(cell){
+    layer.cells[bar][step]=null;
+    if(live.selected&&live.selected.bar===bar&&live.selected.step===step&&
+       live.state.layers[live.selected.li]===layer) clearSelection();
+    btn.classList.remove("on");
+    btn.textContent="";
+    btn.setAttribute("aria-pressed","false");
+    btn.setAttribute("aria-label",cellAria(layer,bar,step,null));
+    setPlayerStatus(layer.label+" −","ok");
+  }else{
+    cell=addCell(layer,bar,step);
+    btn.classList.add("on");
+    btn.textContent=cellText(layer,cell);
+    btn.setAttribute("aria-pressed","true");
+    btn.setAttribute("aria-label",cellAria(layer,bar,step,cell));
+    if(!live.playing) previewCell(layer,cell,bar,step);
+    setPlayerStatus(layer.label+" + "+cell.tokens.join(","),"ok");
+  }
+  updateCode();
+}
+
+/* ---------- drag to move a note: sideways = timing, vertical = pitch ---------- */
+var dragState=null;
+var suppressClickUntil=0;
+var dragGhostEl=document.getElementById("dragGhost");
+playerGridEl.addEventListener("contextmenu",function(e){ e.preventDefault(); });
+
+function transposedTokens(cell,delta){
+  return cell.tokens.map(function(t){
+    return flatNoteName(noteToMidi(t)+delta);
+  });
+}
+function clearDragHighlights(){
+  var marked=playerGridEl.querySelectorAll(".drag-target,.drag-source");
+  Array.prototype.forEach.call(marked,function(el){
+    el.classList.remove("drag-target","drag-source","swap");
+  });
+  barTabEls.forEach(function(tab){ tab.classList.remove("drag-over"); });
+}
+function startCellDrag(e,layer,li,bar,step){
+  if(dragState) return;
+  if(e.button!=null&&e.button>0) return;
+  var cell=layer.cells[bar][step];
+  if(!cell) return; /* only lit cells drag; empty cells tap */
+  dragState={
+    pointerId:e.pointerId, layer:layer, li:li, bar:bar, step:step,
+    cell:cell, startX:e.clientX, startY:e.clientY,
+    dragging:false, targetBar:bar, targetStep:step, delta:0,
+    overTab:-1, hoverTab:-1, dwellTimer:null, lastX:e.clientX, lastY:e.clientY
+  };
+  window.addEventListener("pointermove",onDragMove,{passive:false});
+  window.addEventListener("pointerup",onDragUp);
+  window.addEventListener("pointercancel",onDragCancel);
+}
+function updateDrag(e){
+  var st=dragState;
+  st.lastX=e.clientX; st.lastY=e.clientY;
+  /* pitch: vertical distance, ~13px per semitone, clamped to range */
+  if(st.layer.kind!=="drum"){
+    var midis=st.cell.tokens.map(noteToMidi);
+    var lo=21-Math.min.apply(null,midis);
+    var hi=96-Math.max.apply(null,midis);
+    st.delta=clampNum(Math.round((st.startY-e.clientY)/13),lo,hi);
+  }else st.delta=0;
+  /* target: a bar tab (drop = same step in that bar, dwell = switch bar),
+     otherwise the step under the pointer in the displayed bar */
+  st.overTab=-1;
+  barTabEls.forEach(function(tab,i){
+    var r=tab.getBoundingClientRect();
+    if(e.clientX>=r.left&&e.clientX<=r.right&&
+       e.clientY>=r.top&&e.clientY<=r.bottom) st.overTab=i;
+  });
+  if(st.overTab>=0){
+    st.targetBar=st.overTab;
+    st.targetStep=st.step;
+    if(st.overTab!==live.editBar&&st.hoverTab!==st.overTab){
+      st.hoverTab=st.overTab;
+      clearTimeout(st.dwellTimer);
+      st.dwellTimer=setTimeout(function(){
+        if(!dragState||!dragState.dragging) return;
+        if(dragState.hoverTab<0||dragState.hoverTab===live.editBar) return;
+        live.editBar=dragState.hoverTab;
+        renderGrid();
+        updateDrag({clientX:dragState.lastX,clientY:dragState.lastY});
+      },550);
+    }
+  }else{
+    st.hoverTab=-1;
+    clearTimeout(st.dwellTimer);
+    st.targetBar=live.editBar;
+    var first=cellEls[st.li]&&cellEls[st.li][0];
+    if(first){
+      var row=first.parentNode.getBoundingClientRect();
+      st.targetStep=clampNum(
+        Math.floor((e.clientX-row.left)/row.width*16),0,15);
+    }
+  }
+  /* paint: dim the origin, highlight the destination */
+  clearDragHighlights();
+  if(live.editBar===st.bar&&cellEls[st.li]&&cellEls[st.li][st.step])
+    cellEls[st.li][st.step].classList.add("drag-source");
+  if(st.overTab>=0){
+    barTabEls[st.overTab].classList.add("drag-over");
+  }else if(cellEls[st.li]&&cellEls[st.li][st.targetStep]){
+    var destBtn=cellEls[st.li][st.targetStep];
+    destBtn.classList.add("drag-target");
+    var destCell=st.layer.cells[st.targetBar][st.targetStep];
+    if(destCell&&!(st.targetBar===st.bar&&st.targetStep===st.step))
+      destBtn.classList.add("swap");
+  }
+  /* ghost follows the finger, showing the (possibly transposed) note */
+  var label=(st.layer.kind==="drum")
+    ? st.cell.tokens.join(",")
+    : transposedTokens(st.cell,st.delta).join(",");
+  if(st.targetBar!==st.bar)
+    label+=" → "+(st.targetBar+1)+"小節 "+(st.targetStep+1);
+  dragGhostEl.textContent=label;
+  dragGhostEl.style.left=e.clientX+"px";
+  dragGhostEl.style.top=e.clientY+"px";
+}
+function onDragMove(e){
+  var st=dragState;
+  if(!st||e.pointerId!==st.pointerId) return;
+  if(!st.dragging){
+    var dx=e.clientX-st.startX, dy=e.clientY-st.startY;
+    if(Math.sqrt(dx*dx+dy*dy)<9) return; /* still a tap */
+    st.dragging=true;
+    if(live.follow) setFollow(false);
+    document.body.classList.add("dragging");
+    dragGhostEl.style.background=st.layer.color;
+    dragGhostEl.hidden=false;
+  }
+  e.preventDefault();
+  updateDrag(e);
+}
+function finishDrag(e,cancelled){
+  var st=dragState;
+  if(!st||e.pointerId!==st.pointerId) return;
+  window.removeEventListener("pointermove",onDragMove);
+  window.removeEventListener("pointerup",onDragUp);
+  window.removeEventListener("pointercancel",onDragCancel);
+  clearTimeout(st.dwellTimer);
+  dragState=null;
+  if(!st.dragging) return; /* tap: the click handler takes it from here */
+  suppressClickUntil=Date.now()+500;
+  document.body.classList.remove("dragging");
+  dragGhostEl.hidden=true;
+  clearDragHighlights();
+  if(cancelled) return;
+  updateDragTargetOnly(st,e);
+  var samePos=(st.targetBar===st.bar&&st.targetStep===st.step);
+  if(samePos&&!st.delta) return;
+  var moved={
+    tokens:(st.layer.kind!=="drum"&&st.delta)
+      ? transposedTokens(st.cell,st.delta)
+      : st.cell.tokens.slice(),
+    dur:st.cell.dur
+  };
+  var dest=st.layer.cells[st.targetBar][st.targetStep];
+  st.layer.cells[st.targetBar][st.targetStep]=moved;
+  if(!samePos) st.layer.cells[st.bar][st.step]=dest||null; /* swap */
+  if(live.selected&&live.selected.li===st.li){
+    if(live.selected.bar===st.bar&&live.selected.step===st.step)
+      live.selected={li:st.li,bar:st.targetBar,step:st.targetStep};
+    else if(!samePos&&dest&&live.selected.bar===st.targetBar&&
+            live.selected.step===st.targetStep)
+      live.selected={li:st.li,bar:st.bar,step:st.step};
+  }
+  renderGrid();
+  updateCode();
+  if(live.selected) refreshPitchEditor();
+  if(st.delta||!live.playing)
+    previewCell(st.layer,moved,st.targetBar,st.targetStep);
+  setPlayerStatus(st.layer.label+" → "+(st.targetBar+1)+"小節 "+
+    (st.targetStep+1)+
+    (st.layer.kind!=="drum"?" "+moved.tokens.join(","):""),"ok");
+}
+/* recompute the drop target without repainting (used on release) */
+function updateDragTargetOnly(st,e){
+  var keep=dragState;
+  dragState=st;
+  updateDrag(e);
+  dragState=keep;
+  clearDragHighlights();
+}
+function onDragUp(e){ finishDrag(e,false); }
+function onDragCancel(e){ finishDrag(e,true); }
+
+/* generate Strudel code from the current grid */
+function barPattern(layer,bar){
+  var toks=layer.cells[bar].map(function(cell){
+    if(!cell) return "~";
+    return cell.tokens.length>1
+      ? "["+cell.tokens.join(",")+"]"
+      : cell.tokens[0];
+  });
+  if(toks.every(function(t){ return t==="~"; })) return null;
+  if(toks.every(function(t){ return t===toks[0]; })) return toks[0]+"*16";
+  var periods=[2,4,8];
+  for(var i=0;i<periods.length;i++){
+    var p=periods[i], ok=true;
+    for(var s=p;s<16;s++) if(toks[s]!==toks[s%p]){ ok=false; break; }
+    if(ok) return "["+toks.slice(0,p).join(" ")+"]*"+(16/p);
+  }
+  return toks.join(" ");
+}
+function layerPattern(layer){
+  var bars=[0,1,2,3].map(function(b){ return barPattern(layer,b); });
+  if(bars.every(function(p){ return p===null; })) return "~";
+  if(bars.every(function(p){ return p===bars[0]; })) return bars[0];
+  return "<"+bars.map(function(p){
+    return p===null?"~":"["+p+"]";
+  }).join(" ")+">";
+}
+function stripSlowFast(suffix){
+  /* the grid already expands slow/fast over 4 bars, so drop them here */
+  return suffix.replace(/\.(slow|fast)\((?:[^()]|\([^()]*\))*\)/g,"");
+}
+function updateCode(){
+  var lines=[
+    "// "+LIVE_PRESETS[live.presetIdx].name+"（ボタンの配置から生成）",
+    "setcpm("+live.bpm+"/4)",
+    ""
+  ];
+  live.state.layers.forEach(function(layer){
+    var fn=(layer.kind==="drum")?"s":"note";
+    var suffix=stripSlowFast(layer.suffix)
+      .replace(/\s+/g," ").replace(/\s+\./g,".").trim();
+    if(suffix && suffix[0]!==".") suffix=" "+suffix;
+    lines.push("// "+layer.label);
+    lines.push((layer.enabled?"":"// ")+"$: "+fn+"(\""+
+      layerPattern(layer)+"\")"+suffix);
+  });
+  playerCodeText=lines.join("\n");
+  document.getElementById("generatedCode").textContent=playerCodeText;
+}
+function syncBpmUI(){
+  bpmSlider.value=live.bpm;
+  bpmOutEl.textContent=live.bpm;
+}
+function renderHints(){
+  var box=document.getElementById("presetHints");
+  box.innerHTML="";
+  (PRESET_HINTS[live.presetIdx]||[]).forEach(function(hint){
+    var btn=document.createElement("button");
+    btn.className="hint-btn";
+    btn.textContent=hint.btn;
+    btn.setAttribute("aria-label",hint.title);
+    btn.addEventListener("click",function(){
+      hint.apply();
+      clearSelection();
+      syncBpmUI();
+      renderGrid();
+      updateCode();
+      setPlayerStatus(hint.btn,"ok");
+    });
+    box.appendChild(btn);
+  });
+}
+function loadPreset(idx,statusMsg){
+  live.presetIdx=idx;
+  clearSelection();
+  stopAllHeld();
+  live.undoStack=[];
+  live.lastWrite=null;
+  live.recOn=false;
+  updateRecToggle();
+  updateUndoBtn();
+  live.state=buildState(idx);
+  live.bpm=live.state.bpm;
+  live.editBar=live.playing&&live.curBar>=0?live.curBar:0;
+  presetSelect.value=String(idx);
+  syncBpmUI();
+  renderGrid();
+  renderHints();
+  updateCode();
+  if(live.editMode==="play"){
+    populateRecLayers(null,true);
+    refreshPlayKbd();
+  }
+  if(statusMsg) setPlayerStatus(statusMsg,"ok");
+}
+
+/* playback: schedule step by step so edits land on the next step */
+function schedulePlayerStep(bar,step,totalBar,t){
+  var stepDur=60/live.bpm/4;
+  live.state.layers.forEach(function(layer){
+    if(!layer.enabled) return;
+    var cell=layer.cells[bar][step];
+    if(!cell) return;
+    cell.tokens.forEach(function(tok){
+      if(layer.kind==="drum")
+        liveDrum(tok,t,layer.mods,totalBar,step/16);
+      else
+        liveNote(tok,t,cell.dur*stepDur,layer.mods,totalBar,step/16);
+    });
+  });
+}
+function playerScheduler(){
+  var ac=ctx();
+  while(live.nextTime<ac.currentTime+0.12){
+    schedulePlayerStep(live.bar,live.step,live.totalBar,live.nextTime);
+    live.queue.push({bar:live.bar,step:live.step,time:live.nextTime});
+    live.stepHistory.push({bar:live.bar,step:live.step,time:live.nextTime});
+    if(live.stepHistory.length>128)
+      live.stepHistory.splice(0,live.stepHistory.length-128);
+    live.nextTime+=60/live.bpm/4;
+    live.step++;
+    if(live.step>=16){
+      live.step=0;
+      live.bar=(live.bar+1)%4;
+      live.totalBar++;
+    }
+  }
+}
+function playerDraw(){
+  if(!live.playing) return;
+  var now=ctx().currentTime, cur=null;
+  while(live.queue.length&&live.queue[0].time<=now)
+    cur=live.queue.shift();
+  if(cur&&(cur.bar!==live.curBar||cur.step!==live.curStep)){
+    live.curBar=cur.bar;
+    live.curStep=cur.step;
+    liveDots.forEach(function(d,i){ d.classList.toggle("now",i===cur.step); });
+    playerPosEl.textContent="小節 "+(cur.bar+1)+"/4";
+    if(live.follow&&live.editBar!==cur.bar){
+      live.editBar=cur.bar;
+      renderGrid();
+    }else{
+      paintBarTabs();
+      paintNow();
+    }
+  }
+  requestAnimationFrame(playerDraw);
+}
+function startLivePlayer(){
+  var ac=restoreLiveBuses();
+  live.playing=true;
+  live.bar=0; live.step=0; live.totalBar=0;
+  live.curBar=-1; live.curStep=-1;
+  live.queue=[];
+  live.stepHistory=[];
+  live.nextTime=ac.currentTime+0.06;
+  live.timer=setInterval(playerScheduler,25);
+  playerScheduler();
+  requestAnimationFrame(playerDraw);
+  playerPlayBtn.textContent="■ 停止";
+  playerPlayBtn.classList.add("playing");
+  setPlayerStatus("再生中","ok");
+}
+function stopLivePlayer(){
+  if(!live.playing) return;
+  live.playing=false;
+  clearInterval(live.timer);
+  live.queue=[];
+  live.curBar=-1; live.curStep=-1;
+  if(AC&&liveBus){
+    [liveBus,liveVerbBus,liveDelayBus].forEach(function(b){
+      b.gain.cancelScheduledValues(AC.currentTime);
+      b.gain.setTargetAtTime(0,AC.currentTime,0.03);
+    });
+  }
+  liveDots.forEach(function(d){ d.classList.remove("now"); });
+  playerPosEl.textContent="小節 ―/4";
+  playerPlayBtn.textContent="▶ 再生する";
+  playerPlayBtn.classList.remove("playing");
+  paintBarTabs();
+  paintNow();
+  setPlayerStatus("停止","");
+}
+
+/* ---------- keyboard performance mode: play + quantized recording ---------- */
+var playBaseOct=4;
+var heldVoices={}; /* pointerId -> {midi,voice,btn,pressTime,rec} */
+var recLayerSelect=document.getElementById("recLayer");
+var recToggleBtn=document.getElementById("recToggle");
+var recUndoBtn=document.getElementById("recUndo");
+
+function updateRecToggle(){
+  recToggleBtn.setAttribute("aria-pressed",live.recOn?"true":"false");
+  recToggleBtn.textContent=live.recOn?"● 録音中":"● 録音";
+}
+function updateUndoBtn(){
+  recUndoBtn.disabled=!live.undoStack.length;
+}
+function recLayer(){
+  if(!live.state) return null;
+  var layer=live.state.layers[live.recLayerIdx];
+  return (layer&&layer.kind!=="drum")?layer:null;
+}
+function layerFirstMidi(layer){
+  for(var b=0;b<4;b++) for(var s=0;s<16;s++){
+    var cell=layer.cells[b][s];
+    if(cell) return noteToMidi(cell.tokens[0]);
+  }
+  return 60;
+}
+function setPlayOctaveForLayer(layer){
+  playBaseOct=clampNum(Math.floor(layerFirstMidi(layer)/12)-2,0,6);
+}
+/* pitched layers only; default is the melody-like layer of the preset */
+function populateRecLayers(keepLabel,resetOctave){
+  var pitched=[];
+  live.state.layers.forEach(function(layer,li){
+    if(layer.kind!=="drum") pitched.push(li);
+  });
+  recLayerSelect.innerHTML="";
+  pitched.forEach(function(li){
+    var opt=document.createElement("option");
+    opt.value=String(li);
+    opt.textContent=live.state.layers[li].label;
+    recLayerSelect.appendChild(opt);
+  });
+  var chosen=-1;
+  if(keepLabel!=null){
+    pitched.forEach(function(li){
+      if(live.state.layers[li].label===keepLabel) chosen=li;
+    });
+  }
+  if(chosen<0){
+    var prefs=["メロディ","ピアノ","ソナー","アルペジオ","高音","声風","コード","パッド","スタブ","ベース"];
+    for(var p=0;p<prefs.length&&chosen<0;p++){
+      for(var i=0;i<pitched.length;i++){
+        if(live.state.layers[pitched[i]].label.indexOf(prefs[p])===0){
+          chosen=pitched[i]; break;
+        }
+      }
+    }
+  }
+  if(chosen<0) chosen=pitched.length?pitched[0]:-1;
+  live.recLayerIdx=chosen;
+  if(chosen>=0){
+    recLayerSelect.value=String(chosen);
+    if(resetOctave) setPlayOctaveForLayer(live.state.layers[chosen]);
+  }
+}
+function showPlayPanel(){
+  var keep=recLayer()?recLayer().label:null;
+  populateRecLayers(keep,keep==null);
+  document.getElementById("playPanel").hidden=false;
+  document.body.classList.add("play-open");
+  setFollow(true);
+  if(live.playing&&live.curBar>=0) live.editBar=live.curBar;
+  refreshPlayKbd();
+}
+function hidePlayPanel(){
+  stopAllHeld();
+  document.getElementById("playPanel").hidden=true;
+  document.body.classList.remove("play-open");
+}
+function refreshPlayKbd(){
+  var scale=PRESET_SCALES[live.presetIdx]||PRESET_SCALES[0];
+  document.getElementById("playScaleLabel").textContent=scale.name;
+  document.getElementById("playOctLabel").textContent=
+    "C"+playBaseOct+"–C"+(playBaseOct+2);
+  var inScale={};
+  scale.steps.forEach(function(s){ inScale[(scale.tonic+s)%12]=1; });
+  var kbd=document.getElementById("playKbd");
+  kbd.innerHTML="";
+  var whites=[];
+  for(var o=0;o<2;o++) WHITE_PCS.forEach(function(pc){
+    whites.push((playBaseOct+o+1)*12+pc);
+  });
+  whites.push((playBaseOct+3)*12);
+  var nW=whites.length;
+  function bindKey(btn,midi){
+    btn.addEventListener("pointerdown",function(e){
+      e.preventDefault();
+      try{ btn.setPointerCapture(e.pointerId); }catch(err){}
+      playNoteOn(midi,"p"+e.pointerId,btn);
+    });
+    function off(e){ playNoteOff("p"+e.pointerId); }
+    btn.addEventListener("pointerup",off);
+    btn.addEventListener("pointercancel",off);
+    btn.addEventListener("lostpointercapture",off);
+    btn.addEventListener("keydown",function(e){
+      if((e.key==="Enter"||e.key===" ")&&!e.repeat){
+        e.preventDefault();
+        playNoteOn(midi,"k"+midi,btn);
+      }
+    });
+    btn.addEventListener("keyup",function(e){
+      if(e.key==="Enter"||e.key===" ") playNoteOff("k"+midi);
+    });
+  }
+  whites.forEach(function(m,i){
+    var b=document.createElement("button");
+    b.className="wkey"+(inScale[m%12]?"":" out");
+    b.style.left=(i*100/nW)+"%";
+    b.style.width=(100/nW)+"%";
+    b.innerHTML="<span>"+flatNoteName(m)+"</span>";
+    b.setAttribute("aria-label",flatNoteName(m)+" を弾く");
+    bindKey(b,m);
+    kbd.appendChild(b);
+  });
+  whites.forEach(function(m,i){
+    if(i===nW-1) return;
+    var pc=m%12;
+    if(pc===4||pc===11) return;
+    var bm=m+1;
+    var b=document.createElement("button");
+    b.className="bkey"+(inScale[bm%12]?"":" out");
+    b.style.left="calc("+((i+1)*100/nW)+"% - "+(100/nW*0.32)+"%)";
+    b.style.width=(100/nW*0.64)+"%";
+    b.innerHTML="<span>"+flatNoteName(bm)+"</span>";
+    b.setAttribute("aria-label",flatNoteName(bm)+" を弾く");
+    bindKey(b,bm);
+    kbd.appendChild(b);
+  });
+}
+/* sustained voice in the target layer's timbre, until the key is released */
+function heldNoteOn(midi,layer){
+  var ac=restoreLiveBuses(), t=ac.currentTime;
+  var mods=layer.mods, wave=mods.wave||"triangle", freq=midiFreq(midi);
+  var cycle=live.playing?live.totalBar:0;
+  var frac=(live.playing&&live.curStep>=0)?live.curStep/16:0;
+  var gain=resolveMod(mods.gain,cycle,frac,0.35);
+  var attack=Math.max(0.002,resolveMod(mods.attack,cycle,frac,wave==="piano"?0.003:0.006));
+  var release=Math.max(0.05,resolveMod(mods.release,cycle,frac,0.12));
+  var peak=Math.min(0.9,Math.abs(gain))*
+    ((wave==="sawtooth"||wave==="square"||wave==="supersaw")?0.42:0.55);
+  peak=Math.max(0.0002,peak);
+  var g=ac.createGain();
+  g.connect(liveChain(mods,cycle,frac));
+  var oscs=[];
+  function addOsc(type,f,detune,level){
+    var o=ac.createOscillator();
+    o.type=type; o.frequency.value=f;
+    if(detune) o.detune.value=detune;
+    if(level!=null){
+      var og=ac.createGain(); og.gain.value=level;
+      o.connect(og); og.connect(g);
+    }else o.connect(g);
+    oscs.push(o);
+  }
+  if(wave==="piano"){
+    addOsc("triangle",freq,0,1);
+    addOsc("sine",freq*2,0,0.35);
+    addOsc("sine",freq*3,0,0.12);
+  }else if(wave==="supersaw"){
+    addOsc("sawtooth",freq,-11,0.5);
+    addOsc("sawtooth",freq,0,0.6);
+    addOsc("sawtooth",freq,11,0.5);
+  }else addOsc(wave,freq,0,null);
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(peak,t+attack);
+  g.gain.setTargetAtTime(
+    peak*(wave==="piano"?0.32:0.78),t+attack,wave==="piano"?0.7:0.09);
+  oscs.forEach(function(o){ o.start(t); });
+  var stopped=false;
+  return {stop:function(){
+    if(stopped) return;
+    stopped=true;
+    var now=ac.currentTime;
+    g.gain.cancelScheduledValues(now);
+    g.gain.setTargetAtTime(0.0001,now,release/3);
+    oscs.forEach(function(o){
+      try{ o.stop(now+release+0.15); }catch(err){}
+    });
+  }};
+}
+function copyCell(cell){
+  return cell?{tokens:cell.tokens.slice(),dur:cell.dur}:null;
+}
+function pushUndo(entry){
+  live.undoStack.push(entry);
+  if(live.undoStack.length>200) live.undoStack.shift();
+  updateUndoBtn();
+}
+function paintRecordedCell(li,bar,step){
+  if(bar!==live.editBar) return;
+  var btn=cellEls[li]&&cellEls[li][step];
+  if(!btn) return;
+  var layer=live.state.layers[li], cell=layer.cells[bar][step];
+  btn.classList.toggle("on",!!cell);
+  btn.textContent=cellText(layer,cell);
+  btn.setAttribute("aria-pressed",cell?"true":"false");
+  btn.setAttribute("aria-label",cellAria(layer,bar,step,cell));
+  btn.classList.add("just-recorded");
+  setTimeout(function(){ btn.classList.remove("just-recorded"); },450);
+}
+/* nearest 16th step to an audio time, from scheduled + upcoming steps */
+function quantizeStep(t){
+  var stepDur=60/live.bpm/4;
+  var cands=live.stepHistory.slice();
+  var bar=live.bar, step=live.step, time=live.nextTime;
+  for(var i=0;i<2;i++){
+    cands.push({bar:bar,step:step,time:time});
+    time+=stepDur; step++;
+    if(step>=16){ step=0; bar=(bar+1)%4; }
+  }
+  var best=null,bestDiff=1e9;
+  cands.forEach(function(c){
+    var d=Math.abs(c.time-t);
+    if(d<bestDiff){ bestDiff=d; best=c; }
+  });
+  return best;
+}
+function recordNote(midi,t){
+  var layer=recLayer();
+  if(!layer) return null;
+  var q=quantizeStep(t);
+  if(!q) return null;
+  var li=live.recLayerIdx, name=flatNoteName(midi);
+  var prev=layer.cells[q.bar][q.step];
+  var sameGesture=live.lastWrite&&live.lastWrite.li===li&&
+    live.lastWrite.bar===q.bar&&live.lastWrite.step===q.step&&
+    (t-live.lastWrite.time)<0.16;
+  if(sameGesture&&prev&&prev.tokens.indexOf(name)>=0){
+    /* same key re-struck inside one chord gesture: nothing changes */
+  }else if(sameGesture&&prev){
+    /* near-simultaneous keys on one step become a chord */
+    pushUndo({type:"cell",li:li,bar:q.bar,step:q.step,prev:copyCell(prev)});
+    prev.tokens.push(name);
+  }else{
+    pushUndo({type:"cell",li:li,bar:q.bar,step:q.step,prev:copyCell(prev)});
+    layer.cells[q.bar][q.step]={tokens:[name],dur:1};
+  }
+  live.lastWrite={li:li,bar:q.bar,step:q.step,time:t};
+  if(!layer.enabled){
+    layer.enabled=true;
+    renderGrid();
+  }else paintRecordedCell(li,q.bar,q.step);
+  updateCode();
+  setPlayerStatus("録音 "+name+" ・ "+(q.bar+1)+"小節 "+(q.step+1),"ok");
+  return {li:li,bar:q.bar,step:q.step,token:name};
+}
+function playNoteOn(midi,id,btn){
+  if(heldVoices[id]) return;
+  var layer=recLayer();
+  if(!layer) return;
+  var voice=heldNoteOn(midi,layer);
+  var now=ctx().currentTime;
+  var rec=null;
+  if(live.recOn&&live.playing) rec=recordNote(midi,now);
+  else if(live.recOn) setPlayerStatus("停止中は録音されない","err");
+  heldVoices[id]={midi:midi,voice:voice,btn:btn,pressTime:now,rec:rec};
+  btn._held=(btn._held||0)+1;
+  btn.classList.add("active");
+}
+function playNoteOff(id){
+  var h=heldVoices[id];
+  if(!h) return;
+  delete heldVoices[id];
+  h.voice.stop();
+  h.btn._held=Math.max(0,(h.btn._held||1)-1);
+  if(!h.btn._held) h.btn.classList.remove("active");
+  if(h.rec){
+    /* held length becomes the written note's length, in steps */
+    var layer=live.state.layers[h.rec.li];
+    var cell=layer&&layer.cells[h.rec.bar][h.rec.step];
+    if(cell&&cell.tokens.indexOf(h.rec.token)>=0){
+      var steps=clampNum(
+        Math.round((ctx().currentTime-h.pressTime)/(60/live.bpm/4)),1,16);
+      if(steps>cell.dur){ cell.dur=steps; updateCode(); }
+    }
+  }
+}
+function stopAllHeld(){
+  Object.keys(heldVoices).forEach(function(id){ playNoteOff(id); });
+}
+recToggleBtn.addEventListener("click",function(){
+  live.recOn=!live.recOn;
+  updateRecToggle();
+  if(live.recOn){
+    if(!live.playing) startLivePlayer();
+    setPlayerStatus("録音中：弾くと書き込まれる","ok");
+  }else setPlayerStatus("録音OFF","");
+});
+recLayerSelect.addEventListener("change",function(){
+  stopAllHeld();
+  live.recLayerIdx=parseInt(recLayerSelect.value,10);
+  var layer=recLayer();
+  if(layer){
+    setPlayOctaveForLayer(layer);
+    refreshPlayKbd();
+    setPlayerStatus("録音先："+layer.label,"ok");
+  }
+});
+recUndoBtn.addEventListener("click",function(){
+  var entry=live.undoStack.pop();
+  updateUndoBtn();
+  if(!entry) return;
+  live.lastWrite=null;
+  if(entry.type==="clear"){
+    live.state.layers[entry.li].cells=entry.prevCells;
+  }else{
+    live.state.layers[entry.li].cells[entry.bar][entry.step]=entry.prev;
+  }
+  renderGrid();
+  updateCode();
+  setPlayerStatus("取消","ok");
+});
+document.getElementById("recClear").addEventListener("click",function(){
+  var layer=recLayer();
+  if(!layer) return;
+  var empty=layer.cells.every(function(row){
+    return row.every(function(cell){ return !cell; });
+  });
+  if(empty){
+    setPlayerStatus(layer.label+"：すでに空","err");
+    return;
+  }
+  pushUndo({type:"clear",li:live.recLayerIdx,
+    prevCells:layer.cells.map(function(row){
+      return row.map(copyCell);
+    })});
+  live.lastWrite=null;
+  layer.cells=[0,1,2,3].map(function(){
+    var row=[];
+    for(var s=0;s<16;s++) row.push(null);
+    return row;
+  });
+  renderGrid();
+  updateCode();
+  setPlayerStatus(layer.label+" 消去","ok");
+});
+document.getElementById("playOctDown").addEventListener("click",function(){
+  stopAllHeld();
+  playBaseOct=clampNum(playBaseOct-1,0,6);
+  refreshPlayKbd();
+});
+document.getElementById("playOctUp").addEventListener("click",function(){
+  stopAllHeld();
+  playBaseOct=clampNum(playBaseOct+1,0,6);
+  refreshPlayKbd();
+});
+document.getElementById("playKbd").addEventListener("contextmenu",function(e){
+  e.preventDefault();
+});
+document.addEventListener("visibilitychange",function(){
+  if(document.hidden) stopAllHeld();
+});
+
+playerPlayBtn.addEventListener("click",function(){
+  if(live.playing) stopLivePlayer();
+  else startLivePlayer();
+});
+presetSelect.addEventListener("change",function(){
+  var idx=parseInt(presetSelect.value,10);
+  loadPreset(idx,LIVE_PRESETS[idx].name);
+});
+document.getElementById("playerReset").addEventListener("click",function(){
+  loadPreset(live.presetIdx,"リセット");
+});
+barTabEls.forEach(function(tab,i){
+  tab.addEventListener("click",function(){
+    if(live.follow) setFollow(false);
+    live.editBar=i;
+    renderGrid();
+  });
+});
+followBtn.addEventListener("click",function(){
+  setFollow(!live.follow);
+  if(live.follow&&live.playing&&live.curBar>=0&&live.editBar!==live.curBar){
+    live.editBar=live.curBar;
+    renderGrid();
+  }
+  setPlayerStatus("追従 "+(live.follow?"ON":"OFF"),"");
+});
+function setBpm(v){
+  live.bpm=clampNum(Math.round(v),80,170);
+  syncBpmUI();
+  updateCode();
+}
+bpmSlider.addEventListener("input",function(){
+  setBpm(parseInt(bpmSlider.value,10));
+});
+document.getElementById("bpmMinus").addEventListener("click",function(){
+  setBpm(live.bpm-1);
+});
+document.getElementById("bpmPlus").addEventListener("click",function(){
+  setBpm(live.bpm+1);
+});
+document.getElementById("openStrudel").addEventListener("click",function(){
+  var b64=btoa(unescape(encodeURIComponent(playerCodeText)));
+  window.open("https://strudel.cc/#"+encodeURIComponent(b64),"_blank","noopener");
+});
+document.getElementById("copyCode").addEventListener("click",function(){
+  function done(){
+    setPlayerStatus("コピーした","ok");
+  }
+  function fallback(){
+    var ta=document.createElement("textarea");
+    ta.value=playerCodeText;
+    ta.style.position="fixed";
+    ta.style.opacity="0";
+    document.body.appendChild(ta);
+    ta.select();
+    try{
+      if(document.execCommand("copy")) done();
+      else setPlayerStatus("コピー失敗","err");
+    }catch(e){
+      setPlayerStatus("コピー失敗","err");
+    }
+    document.body.removeChild(ta);
+  }
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(playerCodeText).then(done,fallback);
+  }else fallback();
+});
+
+document.getElementById("modeToggle").addEventListener("click",function(){
+  setEditMode("toggle");
+  setPlayerStatus("足す／引く","");
+});
+document.getElementById("modePitch").addEventListener("click",function(){
+  setEditMode("pitch");
+  setPlayerStatus("音程：マスをタップ","ok");
+});
+document.getElementById("modePlay").addEventListener("click",function(){
+  setEditMode("play");
+  setPlayerStatus(live.recOn?"鍵盤演奏（録音中）":"鍵盤演奏","ok");
+});
+document.getElementById("octDown").addEventListener("click",function(){
+  kbdBaseOct=clampNum(kbdBaseOct-1,0,6); refreshPitchEditor();
+});
+document.getElementById("octUp").addEventListener("click",function(){
+  kbdBaseOct=clampNum(kbdBaseOct+1,0,6); refreshPitchEditor();
+});
+document.getElementById("pitchClose").addEventListener("click",function(){
+  clearSelection();
+  renderGrid();
+});
+
+loadPreset(0,null);
+document.addEventListener("pointerdown",function(){ ctx(); },{once:true});
+
+window.__stopSeq=function(){ stopLivePlayer(); if(typeof stopAllHeld==='function') stopAllHeld(); };
+})();
+</script>
+<script>
+(function(){
+  var btnPad=document.getElementById('tabBtnPad'),btnSeq=document.getElementById('tabBtnSeq');
+  var panelPad=document.getElementById('tab-pad'),panelSeq=document.getElementById('tab-seq');
+  function show(which){
+    if(which==='pad'){ if(window.__stopSeq)window.__stopSeq();
+      var pc=document.getElementById('pitchClose'); if(pc&&!document.getElementById('pitchEditor').hidden)pc.click();
+      if(!document.getElementById('playPanel').hidden)document.getElementById('modeToggle').click();
+    }
+    else { if(window.__stopPad)window.__stopPad(); }
+    var isPad=which==='pad';
+    panelPad.hidden=!isPad; panelSeq.hidden=isPad;
+    btnPad.setAttribute('aria-selected',isPad?'true':'false');
+    btnSeq.setAttribute('aria-selected',isPad?'false':'true');
+    document.body.classList.toggle('pad-active',isPad);
+    if(!isPad) window.scrollTo(0,0);
+  }
+  btnPad.addEventListener('click',function(){show('pad');});
+  btnSeq.addEventListener('click',function(){show('seq');});
+})();
+</script>
+</body>
+</html>
