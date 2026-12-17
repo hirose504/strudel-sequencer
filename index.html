@@ -450,9 +450,13 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
 
 <script>
 /* ---------- real Strudel engine (@strudel/web) ----------
-   Standard layers are played by evaluating the generated Strudel program.
-   Machine / fun synth sounds (no Strudel standard sample) and one-shot
-   previews / held keyboard notes stay on the built-in synth (hybrid).
+   Standard layers are played by evaluating the generated Strudel program,
+   and one-shot previews of standard sounds are triggered through
+   superdough directly, so a pad/cell preview is the same sample/synth,
+   gain and effects as the loop. Machine / fun synth sounds (no Strudel
+   standard sample) and held keyboard notes (superdough has no note-off
+   handle for synth voices) stay on the built-in synth (hybrid); their
+   loop playback is built-in too, so preview and loop still match.
 
    Why this is not just initStrudel + evaluate (verified against the
    @strudel/web@1.4.0 bundle):
@@ -476,15 +480,36 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
      built-in synth plays every layer: the app never goes silent, and
      any failure (CDN, sample map, evaluate, suspended context) falls
      back to the built-in synth with a status message. A later tap
-     retries the Strudel start while playback continues. */
+     retries the Strudel start while playback continues.
+   - NEVER call the global hush()/evaluate()/samples(): after the first
+     evaluate(), the repl re-registers its own globals and globalThis.hush
+     becomes the core "reset the $: registry" function, which returns a
+     silence pattern and does NOT stop the scheduler. That was the
+     "stop does not stop / deleted sounds keep playing" bug (verified
+     against the 1.4.0 bundle: window.hush !== strudel.hush after
+     evaluate). Always go through the strudel namespace object, whose
+     hush is the real scheduler stop. */
 window.__strudelEngine=(function(){
   var inited=false, initPromise=null, initFailed=false, audioInitDone=false;
   var injectedCtx=null;
   var activeOwner=null, soundingOwner=null, startingOwner=null;
   var pendingCode=null, pendingRetry=false, evalError=null;
   var updateTimer=null, bundlePromise=null, watchdog=null, watchdogMisses=0;
-  var statusCb={}, startGen=0;
+  var statusCb={}, soundingCb={}, startGen=0, playSettle=null;
+  var preloaded=false, preloadPromise=null, loadedKeys={};
   function bundleReady(){ return typeof window.initStrudel==="function"; }
+  function ns(){ return window.strudel||{}; }
+  /* the real scheduler stop; see header note about global hush */
+  function hushReal(){
+    if(typeof ns().hush==="function"){ try{ ns().hush(); }catch(e){} }
+  }
+  function settlePlay(owner,ok){
+    if(playSettle && playSettle.owner===owner){
+      var resolve=playSettle.resolve;
+      playSettle=null;
+      resolve(ok);
+    }
+  }
   function strudelCtx(){
     if(injectedCtx) return injectedCtx;
     /* getAudioContext() creates a context if none exists yet, so only
@@ -504,7 +529,7 @@ window.__strudelEngine=(function(){
     if(initPromise) return initPromise;
     if(initFailed || !bundleReady()) return Promise.resolve(false);
     try{
-      if(typeof window.hush==="function"){ try{ window.hush(); }catch(e){} }
+      hushReal();
       /* fresh context of our own, created here (inside the gesture
          when called from unlock/play) and injected: see header note */
       var ACtor=window.AudioContext||window.webkitAudioContext;
@@ -513,10 +538,12 @@ window.__strudelEngine=(function(){
       audioInitDone=false;
       var r=window.initStrudel({
         audioContext:injectedCtx,
-        prebake:function(){ return window.samples("github:tidalcycles/dirt-samples"); },
+        prebake:function(){ return ns().samples("github:tidalcycles/dirt-samples"); },
         onEvalError:function(e){ evalError=e; }
       });
-      initPromise=Promise.resolve(r).then(function(){ inited=true; return true; },
+      initPromise=Promise.resolve(r).then(function(){
+        inited=true; preloadSamples(); return true;
+      },
         function(){ initFailed=true; initPromise=null; return false; });
     }catch(e){ initFailed=true; initPromise=null; return Promise.resolve(false); }
     return initPromise;
@@ -564,6 +591,64 @@ window.__strudelEngine=(function(){
       }catch(e){ audioInitDone=false; }
     }
   }
+  /* fetch+decode the standard drum/piano buffers ahead of time (silent
+     triggers), so the first preview/loop hit is not dropped while its
+     sample is still loading */
+  var SAMPLE_SOUNDS={bd:1,cp:1,sd:1,hh:1,oh:1,rim:1,piano:1};
+  function sampleKey(control){
+    return control.s==="piano"
+      ? "piano:"+(control.note||"c4") : control.s;
+  }
+  /* silent trigger that only fetches+decodes the buffer; the superdough
+     promise resolves once loading finished (even though the silent hit
+     itself is dropped for being late), which is our loaded signal */
+  function loadSampleKey(key,control){
+    if(loadedKeys[key]) return Promise.resolve(true);
+    var ac=strudelCtx();
+    if(!ac || typeof ns().superdough!=="function")
+      return Promise.resolve(false);
+    var silent={s:control.s,gain:0,postgain:0};
+    if(control.note) silent.note=control.note;
+    try{
+      return Promise.resolve(
+        ns().superdough(silent,ac.currentTime+0.05,0.1,0.5,0)
+      ).then(function(){ loadedKeys[key]=true; return true; },
+        function(){ return false; });
+    }catch(e){ return Promise.resolve(false); }
+  }
+  function preloadSamples(){
+    if(preloaded || typeof ns().superdough!=="function") return;
+    preloaded=true;
+    var jobs=["bd","cp","sd","hh","oh","rim"].map(function(name){
+      return loadSampleKey(name,{s:name});
+    });
+    jobs.push(loadSampleKey("piano:c4",{s:"piano",note:"c4"}));
+    preloadPromise=Promise.all(jobs);
+  }
+  function isReady(){
+    return inited && ctxRunning() && typeof ns().superdough==="function";
+  }
+  /* one-shot preview through the same superdough chain the loop uses.
+     Returns false when Strudel is not ready yet; the caller then plays
+     the built-in synth for that hit and we kick off init for next time. */
+  function preview(control,dur,cps){
+    if(!isReady()){ unlock(); return false; }
+    if(control && SAMPLE_SOUNDS[control.s] &&
+       !loadedKeys[sampleKey(control)]){
+      /* buffer still fetching: superdough would drop this hit silently,
+         so let the caller play the built-in synth this once while the
+         sample loads for the next hit */
+      loadSampleKey(sampleKey(control),control);
+      return false;
+    }
+    try{
+      var ac=strudelCtx();
+      var p=ns().superdough(control,ac.currentTime+0.02,
+        Math.max(0.03,dur||0.1),cps||0.55,0);
+      if(p && p.catch) p.catch(function(){});
+      return true;
+    }catch(e){ return false; }
+  }
   function withTimeout(promise,ms){
     return new Promise(function(resolve,reject){
       var timer=setTimeout(function(){ reject(new Error("timeout")); },ms);
@@ -584,12 +669,12 @@ window.__strudelEngine=(function(){
   }
   function doEvaluate(code){
     if(!code){
-      if(typeof window.hush==="function"){ try{ window.hush(); }catch(e){} }
+      hushReal();
       return Promise.resolve(true);
     }
     evalError=null;
     var r;
-    try{ r=window.evaluate(code); }
+    try{ r=ns().evaluate(code); }
     catch(e){ return Promise.resolve(false); }
     /* evaluate() swallows errors internally: it resolves with the
        pattern on success and undefined (plus onEvalError) on failure */
@@ -603,6 +688,11 @@ window.__strudelEngine=(function(){
   function fallback(owner,msg,retryable){
     if(soundingOwner===owner) soundingOwner=null;
     pendingRetry=!!retryable;
+    /* stop any pattern Strudel may still be scheduling, otherwise it
+       keeps playing underneath the built-in fallback (double playback,
+       and edits/deletes would not silence it) */
+    hushReal();
+    settlePlay(owner,false);
     setStatus(owner,msg,"err");
   }
   function startWatchdog(){
@@ -650,13 +740,20 @@ window.__strudelEngine=(function(){
             "Strudelの音声を開始できなかったので内蔵音源で再生中（画面をタップすると再試行）",true);
           return null;
         }
+        /* wait (bounded) for the standard drum buffers before taking
+           over, otherwise the first bars would miss drums while the
+           built-in synth is already suppressed; it keeps playing all
+           layers until we evaluate */
+        preloadSamples();
+        return withTimeout(preloadPromise||Promise.resolve(),4000)
+          .then(function(){ return true; },function(){ return true; });
+      }).then(function(ready){
+        if(!current() || ready===null) return null;
         return doEvaluate(pendingCode);
       }).then(function(ok){
         if(ok===null) return;
         if(!current()){
-          if(!activeOwner && typeof window.hush==="function"){
-            try{ window.hush(); }catch(e){}
-          }
+          if(!activeOwner) hushReal();
           return;
         }
         if(!ok){
@@ -672,6 +769,10 @@ window.__strudelEngine=(function(){
         pendingRetry=false;
         setStatus(owner,"Strudelで再生中（編集は次のサイクルから反映）","ok");
         startWatchdog();
+        settlePlay(owner,true);
+        /* let the owner re-anchor its step timer/visuals to the Strudel
+           cycle that just started (first hap lands ~latency 0.1s out) */
+        if(soundingCb[owner]) soundingCb[owner]();
       }).catch(function(){
         if(current())
           fallback(owner,
@@ -679,8 +780,11 @@ window.__strudelEngine=(function(){
       }).then(done,done);
     });
   }
-  function play(owner,code,onStatus){
+  function play(owner,code,onStatus,onSounding){
     statusCb[owner]=onStatus;
+    soundingCb[owner]=onSounding;
+    if(activeOwner && activeOwner!==owner) hushReal();
+    clearTimeout(updateTimer);
     activeOwner=owner;
     soundingOwner=null;
     pendingCode=code;
@@ -690,12 +794,24 @@ window.__strudelEngine=(function(){
     unlock(); /* synchronous: play() is called from the click handler */
     setStatus(owner,"Strudel読み込み中…（内蔵音源で再生中）","ok");
     startWatchdog();
+    var promise=new Promise(function(resolve){
+      playSettle={owner:owner,resolve:resolve};
+    });
     tryStart(owner);
-    return true;
+    /* resolves true once Strudel is confirmed sounding, false on
+       fallback; a later retry takeover still fires onSounding */
+    return promise;
   }
   function update(owner,code){
     if(activeOwner!==owner) return;
     pendingCode=code;
+    if(!code){
+      /* everything standard was deleted/disabled: silence Strudel now,
+         not after the debounce (machine layers keep playing built-in) */
+      clearTimeout(updateTimer);
+      hushReal();
+      return;
+    }
     if(soundingOwner!==owner){
       /* edited code may fix an evaluate error; also covers the
          still-loading case (tryStart reads the latest pendingCode) */
@@ -714,7 +830,7 @@ window.__strudelEngine=(function(){
           fallback(owner,
             "Strudelの音声が止まったので内蔵音源で再生中（画面をタップすると再試行）",true);
       });
-    },150);
+    },60);
   }
   function stop(owner){
     if(activeOwner!==owner) return;
@@ -723,7 +839,9 @@ window.__strudelEngine=(function(){
     pendingRetry=false;
     startGen++;
     clearTimeout(updateTimer);
-    if(typeof window.hush==="function"){ try{ window.hush(); }catch(e){} }
+    if(watchdog){ clearInterval(watchdog); watchdog=null; }
+    settlePlay(owner,false);
+    hushReal();
   }
   /* unlock / retry on any tap: covers the first interaction being a
      pad or grid cell (whose pointerdown preventDefault suppresses the
@@ -740,7 +858,7 @@ window.__strudelEngine=(function(){
     document.addEventListener(ev,onGesture,{capture:true,passive:true});
   });
   return {
-    play:play, update:update, stop:stop,
+    play:play, update:update, stop:stop, preview:preview, isReady:isReady,
     /* true only once Strudel is confirmed actually sounding; until
        then the built-in synth plays every layer so nothing is silent */
     isActive:function(owner){ return soundingOwner===owner && ctxRunning(); },
@@ -1061,7 +1179,7 @@ var PAD_DEFS=[
   {name:"ハット",sub:"hh",kind:"drum",token:"hh",cls:"drum",color:"#4fd8e8",mods:{gain:0.4,hpf:6000}},
   {name:"開いたハット",sub:"oh",kind:"drum",token:"oh",cls:"drum",color:"#8ff0ff",mods:{gain:0.42}}
 ];
-var padState={playing:false,recording:false,quantize:true,bpm:132,bars:1,
+var padState={playing:false,recording:false,quantize:true,bpm:132,bars:1,startGen:0,
   step:0,nextTime:0,timer:null,queue:[],hits:[],anchorTime:0,anchorPos:0,curStep:-1};
 var padEls=[],padDots=[],padCodeText="",padStrudelCode="";
 var padPlayBtn=document.getElementById("padPlay");
@@ -1102,6 +1220,40 @@ function playDefSound(def,t){
   else liveNote(def.token,t,def.cls==="bass"?0.22:0.45,def.mods);
 }
 function playPadSound(i,t){ playDefSound(PAD_DEFS[i],t); }
+/* the exact control object the loop's Strudel program produces for this
+   pad (same sample/synth, gain, effects, postgain), for one-shot preview
+   through superdough; mods keys are translated to hap-value keys
+   (lpf->cutoff, hpf->hcutoff, lpq->resonance, verified on the bundle) */
+function padControl(def){
+  var mods=def.mods||{}, c={postgain:0.7};
+  if(def.kind==="drum") c.s=def.token;
+  else{
+    c.note=def.token;
+    var m=/\.s\("([^"]+)"\)/.exec(def.suffix||"");
+    c.s=m?m[1]:(mods.wave||"triangle");
+  }
+  ["gain","room","delay","shape","crush","attack","release","pan","speed"]
+    .forEach(function(k){
+      if(typeof mods[k]==="number") c[k]=mods[k];
+    });
+  if(typeof mods.lpf==="number") c.cutoff=mods.lpf;
+  if(typeof mods.hpf==="number") c.hcutoff=mods.hpf;
+  if(typeof mods.lpq==="number") c.resonance=mods.lpq;
+  return c;
+}
+/* true when the preview went through Strudel (same sound as the loop);
+   machine/fun sounds and the not-yet-loaded case use the built-in synth,
+   which is also what their loop playback uses */
+function previewDefSound(def){
+  if(def.machine) return false;
+  return window.__strudelEngine.preview(
+    padControl(def),padStepDur(),padState.bpm/240);
+}
+function hitDefSound(def){
+  if(previewDefSound(def)) return;
+  var ac=ensurePadBus();
+  playDefSound(def,ac.currentTime+0.01);
+}
 function padLoopSteps(){ return 16*padState.bars; }
 function currentPadPos(){
   var ac=ctx();
@@ -1194,8 +1346,7 @@ function updatePadCode(){
 }
 function refreshPadUI(){ paintPadCounts(); updatePadCode(); }
 function hitPad(i){
-  var ac=ensurePadBus();
-  playPadSound(i,ac.currentTime+0.01);
+  hitDefSound(PAD_DEFS[i]);
   flashPad(i);
   if(padState.recording&&padState.playing){
     var pos=currentPadPos(), loop=padLoopSteps();
@@ -1286,8 +1437,7 @@ function openPadPicker(i){
         PAD_DEFS[i]=copy;
         paintPadDef(i);
         refreshPadUI();
-        var ac=ensurePadBus();
-        playPadSound(i,ac.currentTime+0.01);
+        hitDefSound(PAD_DEFS[i]);
         flashPad(i);
         closePadPicker();
         setPadStatus("パッドの音を「"+item.name+"」に替えたよ。録ったループの音はそのまま、これから録る分が新しい音になる","ok");
@@ -1408,38 +1558,67 @@ function padDraw(){
   }
   requestAnimationFrame(padDraw);
 }
-function startPadLoop(){
-  var ac=ensurePadBus();
-  padState.playing=true;
+function beginPadScheduler(anchorTime){
+  /* (re)anchor the step timer, visuals and recording position to the
+     loop top at anchorTime; used both for the first start and when
+     Strudel takes over mid-play, so machine layers, dots and the
+     Strudel cycle stay in phase instead of flamming */
+  /* kill already-scheduled built-in notes so they cannot flam against
+     the Strudel cycle head at takeover */
+  [liveBus,liveVerbBus,liveDelayBus].forEach(function(b){
+    if(b){ try{ b.disconnect(); }catch(e){} }
+  });
+  liveBus=liveVerbBus=liveDelayBus=null;
+  ensurePadBus();
   padState.step=0; padState.curStep=-1; padState.queue=[];
-  padState.nextTime=ac.currentTime+0.08;
-  padState.anchorTime=padState.nextTime; padState.anchorPos=0;
-  padState.timer=setInterval(padScheduler,25);
+  padState.nextTime=anchorTime;
+  padState.anchorTime=anchorTime; padState.anchorPos=0;
+  padDots.forEach(function(d){ d.classList.remove("now"); });
+  if(!padState.timer) padState.timer=setInterval(padScheduler,25);
   padScheduler();
-  requestAnimationFrame(padDraw);
+}
+function startPadLoop(){
+  ensurePadBus();
+  padState.playing=true;
+  var gen=++padState.startGen;
+  var begun=false;
+  function begin(delay){
+    if(!padState.playing||gen!==padState.startGen) return;
+    begun=true;
+    beginPadScheduler(ctx().currentTime+delay);
+  }
   padPlayBtn.textContent="■ 停止";
   padPlayBtn.classList.add("playing");
   setPadStatus(padState.recording?"●録音中。パッドを叩くとループに重なるよ":"ループ再生中。録音をONにすると、叩いた音が重なるよ","ok");
+  requestAnimationFrame(padDraw);
+  /* if Strudel is ready it starts first and the step timer anchors to
+     its cycle (first hap ~0.1s after evaluate); if it needs loading,
+     the built-in synth starts after a short wait and a later takeover
+     re-anchors to the loop top */
   window.__strudelEngine.play("pad",padStrudelCode,function(msg,kind){
     if(padState.playing) setPadStatus(msg,kind);
+  },function(){ begin(0.1); }).then(function(ok){
+    if(!begun) begin(ok?0.1:0.06);
   });
+  setTimeout(function(){ if(!begun) begin(0.06); },700);
   paintPadCounts();
 }
 function stopPadLoop(){
   if(!padState.playing) return;
   padState.playing=false;
+  padState.startGen++;
   window.__strudelEngine.stop("pad");
-  clearInterval(padState.timer);
+  clearInterval(padState.timer); padState.timer=null;
   padState.queue=[]; padState.curStep=-1;
   padDots.forEach(function(d){ d.classList.remove("now"); });
   padPlayBtn.textContent="▶ ループ再生";
   padPlayBtn.classList.remove("playing");
-  if(AC&&liveBus){
-    [liveBus,liveVerbBus,liveDelayBus].forEach(function(b){
-      b.gain.cancelScheduledValues(AC.currentTime);
-      b.gain.setTargetAtTime(0,AC.currentTime,0.03);
-    });
-  }
+  /* disconnect the buses so already-scheduled built-in notes and their
+     tails cannot sound after stop (fresh buses are made on next use) */
+  [liveBus,liveVerbBus,liveDelayBus].forEach(function(b){
+    if(b){ try{ b.disconnect(); }catch(e){} }
+  });
+  liveBus=liveVerbBus=liveDelayBus=null;
   setPadStatus("止めたよ。録った音は残っているので、再生すればまた鳴る","");
   paintPadCounts();
 }
@@ -2386,7 +2565,7 @@ var live={
   playing:false, presetIdx:0, state:null, bpm:132,
   editBar:0, follow:true, editMode:"toggle", selected:null,
   recOn:false, recLayerIdx:-1, undoStack:[], lastWrite:null, stepHistory:[],
-  bar:0, step:0, totalBar:0, nextTime:0, timer:null, queue:[],
+  bar:0, step:0, totalBar:0, nextTime:0, timer:null, queue:[], startGen:0,
   curBar:-1, curStep:-1
 };
 var cellEls=[]; /* [layer][step] buttons for the editing bar */
@@ -3010,13 +3189,62 @@ function cellMods(layer,cell){
   mods.gain=base/Math.sqrt(cell.tokens.length);
   return mods;
 }
+/* the exact control object the loop's Strudel program produces for this
+   layer/token (same sample/synth, gain, effects, postgain), for one-shot
+   preview through superdough. Pattern-valued mods are resolved at this
+   bar/step; vowel/delayfeedback/distort live only in the suffix, so they
+   are read back from there. Chord notes keep full gain, as in the loop. */
+function layerControl(layer,tok,bar,step){
+  var mods=layer.mods||{}, frac=step/16, c={postgain:0.7};
+  function num(key){
+    var v=resolveMod(mods[key],bar,frac,null);
+    return (typeof v==="number"&&isFinite(v))?v:null;
+  }
+  if(layer.kind==="drum") c.s=tok;
+  else{ c.note=tok; c.s=mods.wave||"triangle"; }
+  ["gain","room","delay","shape","crush","attack","release","pan","speed"]
+    .forEach(function(k){
+      var v=num(k);
+      if(v!=null) c[k]=v;
+    });
+  var lpf=num("lpf"); if(lpf!=null) c.cutoff=lpf;
+  var hpf=num("hpf"); if(hpf!=null) c.hcutoff=hpf;
+  var lpq=num("lpq"); if(lpq!=null) c.resonance=lpq;
+  var suffix=layer.suffix||"";
+  var vm=/\.vowel\("([^"]+)"\)/.exec(suffix);
+  if(vm){
+    var toks=vm[1].replace(/[<>\[\]]/g," ").trim().split(/\s+/);
+    if(toks.length) c.vowel=toks[bar%toks.length];
+  }
+  var dm=/\.delayfeedback\(([\d.]+)\)/.exec(suffix);
+  if(dm) c.delayfeedback=parseFloat(dm[1]);
+  if(/\.distort\(/.test(suffix)&&c.shape!=null){
+    c.distort=c.shape; delete c.shape;
+  }
+  return c;
+}
 function previewCell(layer,cell,bar,step){
+  var stepDur=60/live.bpm/4;
+  /* standard layers preview through Strudel itself: identical sound to
+     the loop, at the loop's gate length */
+  if(!layer.machine&&window.__strudelEngine.isReady()){
+    var dur=(layer.kind==="drum")?stepDur:(cell.dur||1)*stepDur;
+    cell.tokens.forEach(function(tok){
+      window.__strudelEngine.preview(
+        layerControl(layer,tok,bar,step),dur,live.bpm/240);
+    });
+    return;
+  }
+  /* machine/fun layers (loop is built-in too) and the not-yet-loaded
+     case: built-in synth */
+  if(!layer.machine&&!window.__strudelEngine.isReady())
+    window.__strudelEngine.preview({},0,0); /* kick off Strudel init */
   var ac=restoreLiveBuses();
   var t=ac.currentTime+0.02;
   var mods=cellMods(layer,cell);
   cell.tokens.forEach(function(tok){
     if(layer.kind==="drum") liveDrum(tok,t,mods,bar,step/16);
-    else liveNote(tok,t,Math.max(0.4,(cell.dur||1)*60/live.bpm/4),
+    else liveNote(tok,t,Math.max(0.4,(cell.dur||1)*stepDur),
       mods,bar,step/16);
   });
 }
@@ -3681,37 +3909,64 @@ function playerDraw(){
   }
   requestAnimationFrame(playerDraw);
 }
-function startLivePlayer(){
-  var ac=restoreLiveBuses();
-  live.playing=true;
+function beginPlayerScheduler(anchorTime){
+  /* (re)anchor the step timer and visuals to the loop top at anchorTime;
+     used for the first start and when Strudel takes over mid-play, so
+     machine layers, dots and the Strudel cycle stay in phase */
+  /* kill already-scheduled built-in notes so they cannot flam against
+     the Strudel cycle head at takeover */
+  [liveBus,liveVerbBus,liveDelayBus].forEach(function(b){
+    if(b){ try{ b.disconnect(); }catch(e){} }
+  });
+  liveBus=liveVerbBus=liveDelayBus=null;
+  restoreLiveBuses();
   live.bar=0; live.step=0; live.totalBar=0;
   live.curBar=-1; live.curStep=-1;
   live.queue=[];
   live.stepHistory=[];
-  live.nextTime=ac.currentTime+0.06;
-  live.timer=setInterval(playerScheduler,25);
+  live.nextTime=anchorTime;
+  if(!live.timer) live.timer=setInterval(playerScheduler,25);
   playerScheduler();
-  requestAnimationFrame(playerDraw);
+}
+function startLivePlayer(){
+  restoreLiveBuses();
+  live.playing=true;
+  var gen=++live.startGen;
+  var begun=false;
+  function begin(delay){
+    if(!live.playing||gen!==live.startGen) return;
+    begun=true;
+    beginPlayerScheduler(ctx().currentTime+delay);
+  }
   playerPlayBtn.textContent="■ 停止";
   playerPlayBtn.classList.add("playing");
   setPlayerStatus("再生中","ok");
+  requestAnimationFrame(playerDraw);
+  /* if Strudel is ready it starts first and the step timer anchors to
+     its cycle (first hap ~0.1s after evaluate); if it needs loading,
+     the built-in synth starts after a short wait and a later takeover
+     re-anchors to the loop top */
   window.__strudelEngine.play("seq",playerStrudelCode,function(msg,kind){
     if(live.playing) setPlayerStatus(msg,kind);
+  },function(){ begin(0.1); }).then(function(ok){
+    if(!begun) begin(ok?0.1:0.06);
   });
+  setTimeout(function(){ if(!begun) begin(0.06); },700);
 }
 function stopLivePlayer(){
   if(!live.playing) return;
   live.playing=false;
+  live.startGen++;
   window.__strudelEngine.stop("seq");
-  clearInterval(live.timer);
+  clearInterval(live.timer); live.timer=null;
   live.queue=[];
   live.curBar=-1; live.curStep=-1;
-  if(AC&&liveBus){
-    [liveBus,liveVerbBus,liveDelayBus].forEach(function(b){
-      b.gain.cancelScheduledValues(AC.currentTime);
-      b.gain.setTargetAtTime(0,AC.currentTime,0.03);
-    });
-  }
+  /* disconnect the buses so already-scheduled built-in notes and their
+     tails cannot sound after stop (fresh buses are made on next use) */
+  [liveBus,liveVerbBus,liveDelayBus].forEach(function(b){
+    if(b){ try{ b.disconnect(); }catch(e){} }
+  });
+  liveBus=liveVerbBus=liveDelayBus=null;
   liveDots.forEach(function(d){ d.classList.remove("now"); });
   playerPosEl.textContent="小節 ―/4";
   playerPlayBtn.textContent="▶ 再生する";
