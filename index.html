@@ -495,7 +495,8 @@ window.__strudelEngine=(function(){
   var activeOwner=null, soundingOwner=null, startingOwner=null;
   var pendingCode=null, pendingRetry=false, evalError=null;
   var updateTimer=null, bundlePromise=null, watchdog=null, watchdogMisses=0;
-  var statusCb={}, soundingCb={}, startGen=0, playSettle=null;
+  var statusCb={}, soundingCb={}, tickCb={}, startGen=0, playSettle=null;
+  var lastTick=null; /* {cycle,time,cps} of the latest scheduled cycle head */
   var preloaded=false, preloadPromise=null, loadedKeys={};
   function bundleReady(){ return typeof window.initStrudel==="function"; }
   function ns(){ return window.strudel||{}; }
@@ -667,6 +668,27 @@ window.__strudelEngine=(function(){
       })();
     });
   }
+  /* A silent marker pattern whose onSchedule fires when the scheduler
+     schedules each cycle head, with the exact AudioContext time that
+     cycle will sound at (hap time + the scheduler's 0.1s latency, in
+     the Strudel context's timeline). The owners anchor their visuals,
+     recording position and built-in machine layers to this instead of
+     guessing "evaluate resolved + 0.1s", which was off by the evaluate
+     round-trip plus the output latency -- pads flashed before the
+     sound was heard. dominantSchedule stays true (the default) so
+     webaudioOutput is skipped for the marker hap: it makes no sound
+     and cannot throw before the callback fires. */
+  var TICK_MARKER='\n$: note("c5").gain(0).postgain(0)'+
+    '.onSchedule(function(hap,time,cps){'+
+    'globalThis.__strudelEngine._tick(hap,time,cps)})';
+  function onTick(hap,time,cps){
+    var cycle=0;
+    try{ cycle=hap.whole.begin.valueOf(); }catch(e){}
+    lastTick={cycle:cycle,time:time,cps:cps};
+    if(activeOwner && tickCb[activeOwner]){
+      try{ tickCb[activeOwner](lastTick); }catch(e){}
+    }
+  }
   function doEvaluate(code){
     if(!code){
       hushReal();
@@ -674,7 +696,7 @@ window.__strudelEngine=(function(){
     }
     evalError=null;
     var r;
-    try{ r=ns().evaluate(code); }
+    try{ r=ns().evaluate(code+TICK_MARKER); }
     catch(e){ return Promise.resolve(false); }
     /* evaluate() swallows errors internally: it resolves with the
        pattern on success and undefined (plus onEvalError) on failure */
@@ -770,9 +792,9 @@ window.__strudelEngine=(function(){
         setStatus(owner,"Strudelで再生中（編集は次のサイクルから反映）","ok");
         startWatchdog();
         settlePlay(owner,true);
-        /* let the owner re-anchor its step timer/visuals to the Strudel
-           cycle that just started (first hap lands ~latency 0.1s out) */
-        if(soundingCb[owner]) soundingCb[owner]();
+        /* let the owner re-anchor its step timer/visuals to the exact
+           scheduled time of the cycle head that just started */
+        if(soundingCb[owner]) soundingCb[owner](lastTick);
       }).catch(function(){
         if(current())
           fallback(owner,
@@ -780,9 +802,11 @@ window.__strudelEngine=(function(){
       }).then(done,done);
     });
   }
-  function play(owner,code,onStatus,onSounding){
+  function play(owner,code,onStatus,onSounding,onTickCb){
     statusCb[owner]=onStatus;
     soundingCb[owner]=onSounding;
+    tickCb[owner]=onTickCb||null;
+    lastTick=null;
     if(activeOwner && activeOwner!==owner) hushReal();
     clearTimeout(updateTimer);
     activeOwner=owner;
@@ -859,6 +883,9 @@ window.__strudelEngine=(function(){
   });
   return {
     play:play, update:update, stop:stop, preview:preview, isReady:isReady,
+    _tick:onTick,
+    audioContext:function(){ return strudelCtx(); },
+    lastTick:function(){ return lastTick; },
     /* true only once Strudel is confirmed actually sounding; until
        then the built-in synth plays every layer so nothing is silent */
     isActive:function(owner){ return soundingOwner===owner && ctxRunning(); },
@@ -905,6 +932,55 @@ function impulse(dur,decay){
   }
   return buf;
 }
+/* ---- heard-time clock mapping ----
+   Two AudioContexts are in play (built-in synth + Strudel's injected
+   one) and a sound scheduled at context time t is only *heard* after
+   the output latency. Visuals and recording position must follow the
+   heard moment, not the schedule moment, or pads flash early by the
+   output latency (tens of ms on iPhone, more on Bluetooth).
+   getOutputTimestamp() maps a context time to the performance.now()
+   timeline moment it reaches the output; that is the common clock
+   both contexts are converted through. Fallback: currentTime +
+   outputLatency/baseLatency. */
+function ctxLatency(ac){
+  if(!ac) return 0;
+  var v=(ac.outputLatency!=null)?ac.outputLatency:ac.baseLatency;
+  return (typeof v==="number"&&isFinite(v)&&v>0)?v:0;
+}
+function heardPerf(ac,t){
+  if(ac&&ac.getOutputTimestamp){
+    try{
+      var ts=ac.getOutputTimestamp();
+      if(ts&&ts.outputTimestamp>0)
+        return ts.outputTimestamp+(t-ts.contextTime)*1000;
+    }catch(e){}
+  }
+  return performance.now()+((t+ctxLatency(ac))-ac.currentTime)*1000;
+}
+function perfToCtxTime(ac,perf){
+  if(ac&&ac.getOutputTimestamp){
+    try{
+      var ts=ac.getOutputTimestamp();
+      if(ts&&ts.outputTimestamp>0)
+        return ts.contextTime+(perf-ts.outputTimestamp)/1000;
+    }catch(e){}
+  }
+  return ac.currentTime+(perf-performance.now())/1000-ctxLatency(ac);
+}
+/* the context time whose sound is being heard right now */
+function heardNowCtx(ac){ return perfToCtxTime(ac,performance.now()); }
+/* convert a Strudel-context schedule time to the schedule time in
+   targetAc (each tab has its own built-in context) that is heard at
+   the same moment */
+function strudelTimeToCtx(t,targetAc){
+  var sc=window.__strudelEngine.audioContext();
+  if(!sc) return null;
+  return perfToCtxTime(targetAc,heardPerf(sc,t));
+}
+function strudelTimeToBuiltIn(t){ return strudelTimeToCtx(t,ctx()); }
+/* shared with the sequencer script, which has its own built-in context */
+window.__heardClock={heardNowCtx:heardNowCtx,
+  strudelTimeToCtx:strudelTimeToCtx};
 function midiFreq(m){ return 440*Math.pow(2,(m-69)/12); }
 var NOTE_SEMI={c:0,d:2,e:4,f:5,g:7,a:9,b:11};
 function noteToMidi(tok){
@@ -1180,7 +1256,8 @@ var PAD_DEFS=[
   {name:"開いたハット",sub:"oh",kind:"drum",token:"oh",cls:"drum",color:"#8ff0ff",mods:{gain:0.42}}
 ];
 var padState={playing:false,recording:false,quantize:true,bpm:132,bars:1,startGen:0,
-  step:0,nextTime:0,timer:null,queue:[],hits:[],anchorTime:0,anchorPos:0,curStep:-1};
+  step:0,nextTime:0,timer:null,queue:[],hits:[],anchorTime:0,anchorPos:0,curStep:-1,
+  flashTimers:[]};
 var padEls=[],padDots=[],padCodeText="",padStrudelCode="";
 var padPlayBtn=document.getElementById("padPlay");
 var padRecordBtn=document.getElementById("padRecord");
@@ -1256,8 +1333,10 @@ function hitDefSound(def){
 }
 function padLoopSteps(){ return 16*padState.bars; }
 function currentPadPos(){
-  var ac=ctx();
-  var pos=padState.anchorPos+(ac.currentTime-padState.anchorTime)/padStepDur();
+  /* position of the sound being heard now (recording taps are played
+     against the heard loop, so this is the position they belong to) */
+  var pos=padState.anchorPos+
+    (heardNowCtx(ctx())-padState.anchorTime)/padStepDur();
   var loop=padLoopSteps();
   return ((pos%loop)+loop)%loop;
 }
@@ -1509,7 +1588,7 @@ function setPadBars(n){
   if(n===padState.bars) return;
   if(padState.playing){
     padState.anchorPos=currentPadPos()%(16*n);
-    padState.anchorTime=ctx().currentTime;
+    padState.anchorTime=heardNowCtx(ctx());
   }
   padState.bars=n;
   padState.step=padState.step%padLoopSteps();
@@ -1547,20 +1626,33 @@ function padScheduler(){
 }
 function padDraw(){
   if(!padState.playing) return;
-  var now=ctx().currentTime, cur=null;
+  /* flash when the step is heard, not when it was scheduled */
+  var now=heardNowCtx(ctx()), cur=null;
   while(padState.queue.length&&padState.queue[0].time<=now) cur=padState.queue.shift();
   if(cur&&cur.step!==padState.curStep){
     padState.curStep=cur.step;
     padDots.forEach(function(d,i){ d.classList.toggle("now",i===cur.step); });
     padState.hits.forEach(function(h){
-      if(Math.floor(h.step)===cur.step) flashPad(h.pad);
+      if(Math.floor(h.step)!==cur.step) return;
+      /* unquantized hits sound inside the step: flash at their own
+         moment, not at the step head (up to a step early) */
+      var frac=h.step-Math.floor(h.step);
+      var delayMs=(cur.time+frac*padStepDur()-now)*1000;
+      if(delayMs<=8) flashPad(h.pad);
+      else{
+        var padIdx=h.pad;
+        padState.flashTimers.push(setTimeout(function(){
+          if(padState.playing) flashPad(padIdx);
+        },delayMs));
+      }
     });
   }
   requestAnimationFrame(padDraw);
 }
-function beginPadScheduler(anchorTime){
+function beginPadScheduler(anchorTime,anchorPos){
   /* (re)anchor the step timer, visuals and recording position to the
-     loop top at anchorTime; used both for the first start and when
+     loop position anchorPos (in steps) sounding at anchorTime (built-in
+     context schedule time); used both for the first start and when
      Strudel takes over mid-play, so machine layers, dots and the
      Strudel cycle stay in phase instead of flamming */
   /* kill already-scheduled built-in notes so they cannot flam against
@@ -1570,12 +1662,45 @@ function beginPadScheduler(anchorTime){
   });
   liveBus=liveVerbBus=liveDelayBus=null;
   ensurePadBus();
-  padState.step=0; padState.curStep=-1; padState.queue=[];
-  padState.nextTime=anchorTime;
-  padState.anchorTime=anchorTime; padState.anchorPos=0;
+  padState.flashTimers.forEach(clearTimeout);
+  padState.flashTimers=[];
+  var dur=padStepDur(), loop=padLoopSteps();
+  anchorPos=anchorPos||0;
+  padState.anchorTime=anchorTime; padState.anchorPos=anchorPos;
+  padState.curStep=-1; padState.queue=[];
+  /* the anchor may already be sounding (takeover tick arrives after
+     the cycle head): skip steps whose moment has passed instead of
+     firing them late, and seed the draw queue with the current step */
+  var heard=heardNowCtx(ctx());
+  var posNow=anchorPos+(heard-anchorTime)/dur;
+  if(posNow>anchorPos){
+    var curStepFloat=Math.floor(posNow);
+    padState.queue.push({step:((curStepFloat%loop)+loop)%loop,
+      time:anchorTime+(curStepFloat-anchorPos)*dur});
+  }
+  var k=Math.max(0,Math.ceil((ctx().currentTime+0.02-anchorTime)/dur));
+  padState.step=((anchorPos+k)%loop+loop)%loop;
+  padState.nextTime=anchorTime+k*dur;
   padDots.forEach(function(d){ d.classList.remove("now"); });
   if(!padState.timer) padState.timer=setInterval(padScheduler,25);
   padScheduler();
+}
+/* Strudel cycle-head tick: nudge the anchor to the exact scheduled
+   cycle time so visuals/recording/machine layers cannot drift away
+   from the Strudel phase (e.g. after a BPM change re-checkpoints the
+   scheduler). Small shifts only; already-scheduled notes keep theirs. */
+function padOnTick(tick){
+  if(!padState.playing||!tick) return;
+  var t=strudelTimeToBuiltIn(tick.time);
+  if(t==null) return;
+  var dur=padStepDur(), loop=padLoopSteps(), loopDur=loop*dur;
+  var pos=(Math.round(tick.cycle)%padState.bars)*16;
+  var predicted=padState.anchorTime+(pos-padState.anchorPos)*dur;
+  var delta=((t-predicted)%loopDur+loopDur*1.5)%loopDur-loopDur/2;
+  if(Math.abs(delta)<0.004||Math.abs(delta)>dur) return;
+  padState.anchorTime+=delta;
+  if(padState.nextTime>ctx().currentTime+0.02) padState.nextTime+=delta;
+  padState.queue.forEach(function(q){ q.time+=delta; });
 }
 function startPadLoop(){
   ensurePadBus();
@@ -1585,20 +1710,28 @@ function startPadLoop(){
   function begin(delay){
     if(!padState.playing||gen!==padState.startGen) return;
     begun=true;
-    beginPadScheduler(ctx().currentTime+delay);
+    beginPadScheduler(ctx().currentTime+delay,0);
+  }
+  function beginAtTick(tick){
+    if(!padState.playing||gen!==padState.startGen) return;
+    var t=tick?strudelTimeToBuiltIn(tick.time):null;
+    if(t==null){ begin(0.11); return; }
+    begun=true;
+    beginPadScheduler(t,(Math.round(tick.cycle)%padState.bars)*16);
   }
   padPlayBtn.textContent="■ 停止";
   padPlayBtn.classList.add("playing");
   setPadStatus(padState.recording?"●録音中。パッドを叩くとループに重なるよ":"ループ再生中。録音をONにすると、叩いた音が重なるよ","ok");
   requestAnimationFrame(padDraw);
   /* if Strudel is ready it starts first and the step timer anchors to
-     its cycle (first hap ~0.1s after evaluate); if it needs loading,
-     the built-in synth starts after a short wait and a later takeover
-     re-anchors to the loop top */
+     the exact scheduled time of its cycle head (tick marker); if it
+     needs loading, the built-in synth starts after a short wait and a
+     later takeover re-anchors to the cycle head */
   window.__strudelEngine.play("pad",padStrudelCode,function(msg,kind){
     if(padState.playing) setPadStatus(msg,kind);
-  },function(){ begin(0.1); }).then(function(ok){
-    if(!begun) begin(ok?0.1:0.06);
+  },beginAtTick,padOnTick).then(function(ok){
+    if(!begun){ if(ok) beginAtTick(window.__strudelEngine.lastTick());
+      else begin(0.06); }
   });
   setTimeout(function(){ if(!begun) begin(0.06); },700);
   paintPadCounts();
@@ -1609,6 +1742,8 @@ function stopPadLoop(){
   padState.startGen++;
   window.__strudelEngine.stop("pad");
   clearInterval(padState.timer); padState.timer=null;
+  padState.flashTimers.forEach(clearTimeout);
+  padState.flashTimers=[];
   padState.queue=[]; padState.curStep=-1;
   padDots.forEach(function(d){ d.classList.remove("now"); });
   padPlayBtn.textContent="▶ ループ再生";
@@ -1643,7 +1778,7 @@ document.getElementById("padQuantize").addEventListener("click",function(){
 document.getElementById("padBpm").addEventListener("input",function(){
   if(padState.playing){
     padState.anchorPos=currentPadPos();
-    padState.anchorTime=ctx().currentTime;
+    padState.anchorTime=heardNowCtx(ctx());
   }
   padState.bpm=parseInt(this.value,10);
   document.getElementById("padBpmOut").textContent=padState.bpm;
@@ -1747,6 +1882,11 @@ function impulse(dur, decay){
     for(var i=0;i<len;i++) d[i] = (Math.random()*2-1) * Math.pow(1 - i/len, decay);
   }
   return buf;
+}
+/* heard-time clock helpers, shared from the pad script */
+var heardNowCtx=window.__heardClock.heardNowCtx;
+function strudelTimeToBuiltIn(t){
+  return window.__heardClock.strudelTimeToCtx(t,ctx());
 }
 function midiFreq(m){ return 440 * Math.pow(2, (m-69)/12); }
 function distCurve(amt){
@@ -3891,7 +4031,8 @@ function playerScheduler(){
 }
 function playerDraw(){
   if(!live.playing) return;
-  var now=ctx().currentTime, cur=null;
+  /* show the step when it is heard, not when it was scheduled */
+  var now=heardNowCtx(ctx()), cur=null;
   while(live.queue.length&&live.queue[0].time<=now)
     cur=live.queue.shift();
   if(cur&&(cur.bar!==live.curBar||cur.step!==live.curStep)){
@@ -3909,10 +4050,12 @@ function playerDraw(){
   }
   requestAnimationFrame(playerDraw);
 }
-function beginPlayerScheduler(anchorTime){
-  /* (re)anchor the step timer and visuals to the loop top at anchorTime;
-     used for the first start and when Strudel takes over mid-play, so
-     machine layers, dots and the Strudel cycle stay in phase */
+function beginPlayerScheduler(anchorTime,anchorPos){
+  /* (re)anchor the step timer and visuals to the loop position
+     anchorPos (in steps, 0-63) sounding at anchorTime (built-in
+     context schedule time); used for the first start and when Strudel
+     takes over mid-play, so machine layers, dots and the Strudel
+     cycle stay in phase */
   /* kill already-scheduled built-in notes so they cannot flam against
      the Strudel cycle head at takeover */
   [liveBus,liveVerbBus,liveDelayBus].forEach(function(b){
@@ -3920,13 +4063,45 @@ function beginPlayerScheduler(anchorTime){
   });
   liveBus=liveVerbBus=liveDelayBus=null;
   restoreLiveBuses();
-  live.bar=0; live.step=0; live.totalBar=0;
+  var dur=60/live.bpm/4;
+  anchorPos=anchorPos||0;
   live.curBar=-1; live.curStep=-1;
   live.queue=[];
   live.stepHistory=[];
-  live.nextTime=anchorTime;
+  /* the anchor may already be sounding: skip passed steps instead of
+     firing them late, seed the draw queue with the current step */
+  var heard=heardNowCtx(ctx());
+  var posNow=anchorPos+(heard-anchorTime)/dur;
+  if(posNow>anchorPos){
+    var curPos=Math.floor(posNow);
+    live.queue.push({bar:Math.floor(curPos/16)%4,step:curPos%16,
+      time:anchorTime+(curPos-anchorPos)*dur});
+  }
+  var k=Math.max(0,Math.ceil((ctx().currentTime+0.02-anchorTime)/dur));
+  var startPos=anchorPos+k;
+  live.bar=Math.floor(startPos/16)%4;
+  live.step=startPos%16;
+  live.totalBar=Math.floor(startPos/16);
+  live.nextTime=anchorTime+k*dur;
   if(!live.timer) live.timer=setInterval(playerScheduler,25);
   playerScheduler();
+}
+/* Strudel cycle-head tick: keep the step timer on the exact Strudel
+   phase (see padOnTick) */
+function playerOnTick(tick){
+  if(!live.playing||!tick) return;
+  var t=strudelTimeToBuiltIn(tick.time);
+  if(t==null) return;
+  var dur=60/live.bpm/4, loopDur=64*dur;
+  var pos=(Math.round(tick.cycle)%4)*16;
+  var curPos=live.bar*16+live.step;
+  var stepsAhead=((pos-curPos)%64+64)%64;
+  var predicted=live.nextTime+stepsAhead*dur;
+  var delta=((t-predicted)%loopDur+loopDur*1.5)%loopDur-loopDur/2;
+  if(Math.abs(delta)<0.004||Math.abs(delta)>dur) return;
+  if(live.nextTime>ctx().currentTime+0.02) live.nextTime+=delta;
+  live.queue.forEach(function(q){ q.time+=delta; });
+  live.stepHistory.forEach(function(q){ q.time+=delta; });
 }
 function startLivePlayer(){
   restoreLiveBuses();
@@ -3936,20 +4111,28 @@ function startLivePlayer(){
   function begin(delay){
     if(!live.playing||gen!==live.startGen) return;
     begun=true;
-    beginPlayerScheduler(ctx().currentTime+delay);
+    beginPlayerScheduler(ctx().currentTime+delay,0);
+  }
+  function beginAtTick(tick){
+    if(!live.playing||gen!==live.startGen) return;
+    var t=tick?strudelTimeToBuiltIn(tick.time):null;
+    if(t==null){ begin(0.11); return; }
+    begun=true;
+    beginPlayerScheduler(t,(Math.round(tick.cycle)%4)*16);
   }
   playerPlayBtn.textContent="■ 停止";
   playerPlayBtn.classList.add("playing");
   setPlayerStatus("再生中","ok");
   requestAnimationFrame(playerDraw);
   /* if Strudel is ready it starts first and the step timer anchors to
-     its cycle (first hap ~0.1s after evaluate); if it needs loading,
-     the built-in synth starts after a short wait and a later takeover
-     re-anchors to the loop top */
+     the exact scheduled time of its cycle head (tick marker); if it
+     needs loading, the built-in synth starts after a short wait and a
+     later takeover re-anchors to the cycle head */
   window.__strudelEngine.play("seq",playerStrudelCode,function(msg,kind){
     if(live.playing) setPlayerStatus(msg,kind);
-  },function(){ begin(0.1); }).then(function(ok){
-    if(!begun) begin(ok?0.1:0.06);
+  },beginAtTick,playerOnTick).then(function(ok){
+    if(!begun){ if(ok) beginAtTick(window.__strudelEngine.lastTick());
+      else begin(0.06); }
   });
   setTimeout(function(){ if(!begun) begin(0.06); },700);
 }
@@ -4246,7 +4429,8 @@ function playNoteOn(midi,id,btn){
   var voice=heldNoteOn(midi,layer);
   var now=ctx().currentTime;
   var rec=null;
-  if(live.recOn&&live.playing) rec=recordNote(midi,now);
+  /* quantize against the heard loop position, not the schedule clock */
+  if(live.recOn&&live.playing) rec=recordNote(midi,heardNowCtx(ctx()));
   else if(live.recOn) setPlayerStatus("停止中は録音されない","err");
   heldVoices[id]={midi:midi,voice:voice,btn:btn,pressTime:now,rec:rec};
   btn._held=(btn._held||0)+1;
