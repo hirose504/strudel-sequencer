@@ -453,80 +453,298 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
    Standard layers are played by evaluating the generated Strudel program.
    Machine / fun synth sounds (no Strudel standard sample) and one-shot
    previews / held keyboard notes stay on the built-in synth (hybrid).
-   If the CDN bundle is unavailable, playback falls back to the built-in
-   synth entirely so the app never goes silent. */
+
+   Why this is not just initStrudel + evaluate (verified against the
+   @strudel/web@1.4.0 bundle):
+   - webaudioRepl does setAudioContext(getAudioContext()), and in 1.4.0
+     setAudioContext closes the previous context first -- which is the
+     very same context, so Strudel ends up scheduling into a closed
+     AudioContext and is completely silent. Passing our own fresh
+     AudioContext via initStrudel({audioContext}) avoids the close
+     (there is no previous context yet). A fresh one is needed on
+     every re-init for the same reason.
+   - initAudioOnFirstClick only listens for "mousedown" (which taps on
+     pads/cells suppress via preventDefault on pointerdown), and the
+     bundled initAudio() never actually calls resume() (an operator
+     precedence bug: `!ctx instanceof OfflineAudioContext` is always
+     false). So on iOS a context created outside a qualifying gesture
+     would stay "suspended" forever.
+   - Therefore: unlock (create + resume + silent buffer) synchronously
+     inside user gestures, wait for init/prebake and for the context to
+     actually reach "running", and only then mark Strudel as sounding.
+   - Until Strudel is confirmed sounding, isActive() stays false so the
+     built-in synth plays every layer: the app never goes silent, and
+     any failure (CDN, sample map, evaluate, suspended context) falls
+     back to the built-in synth with a status message. A later tap
+     retries the Strudel start while playback continues. */
 window.__strudelEngine=(function(){
-  var inited=false, initPromise=null, activeOwner=null, failed=false;
-  var updateTimer=null, pendingCode=null, statusCb={};
-  function available(){
-    /* evaluate/hush/samples globals appear only after initStrudel() */
-    return !failed && typeof window.initStrudel==="function";
+  var inited=false, initPromise=null, initFailed=false, audioInitDone=false;
+  var injectedCtx=null;
+  var activeOwner=null, soundingOwner=null, startingOwner=null;
+  var pendingCode=null, pendingRetry=false, evalError=null;
+  var updateTimer=null, bundlePromise=null, watchdog=null, watchdogMisses=0;
+  var statusCb={}, startGen=0;
+  function bundleReady(){ return typeof window.initStrudel==="function"; }
+  function strudelCtx(){
+    if(injectedCtx) return injectedCtx;
+    /* getAudioContext() creates a context if none exists yet, so only
+       call it after initStrudel() has run */
+    if(!inited && !initPromise) return null;
+    try{
+      return (window.strudel && window.strudel.getAudioContext)
+        ? window.strudel.getAudioContext() : null;
+    }catch(e){ return null; }
+  }
+  function ctxRunning(){
+    var ac=strudelCtx();
+    return !!ac && ac.state==="running";
   }
   function ensureInit(){
     if(inited) return Promise.resolve(true);
     if(initPromise) return initPromise;
-    if(!available()) return Promise.resolve(false);
+    if(initFailed || !bundleReady()) return Promise.resolve(false);
     try{
+      if(typeof window.hush==="function"){ try{ window.hush(); }catch(e){} }
+      /* fresh context of our own, created here (inside the gesture
+         when called from unlock/play) and injected: see header note */
+      var ACtor=window.AudioContext||window.webkitAudioContext;
+      if(!ACtor) throw new Error("no AudioContext");
+      injectedCtx=new ACtor();
+      audioInitDone=false;
       var r=window.initStrudel({
-        prebake:function(){ return window.samples("github:tidalcycles/dirt-samples"); }
+        audioContext:injectedCtx,
+        prebake:function(){ return window.samples("github:tidalcycles/dirt-samples"); },
+        onEvalError:function(e){ evalError=e; }
       });
       initPromise=Promise.resolve(r).then(function(){ inited=true; return true; },
-        function(){ failed=true; return false; });
-    }catch(e){ failed=true; initPromise=Promise.resolve(false); }
+        function(){ initFailed=true; initPromise=null; return false; });
+    }catch(e){ initFailed=true; initPromise=null; return Promise.resolve(false); }
     return initPromise;
   }
-  function doEvaluate(code){
-    if(!code){ window.hush(); return; }
-    var r=window.evaluate(code);
-    if(r && typeof r.catch==="function") r.catch(function(){ markFailed(); });
+  function loadBundleFallback(){
+    if(bundleReady()) return Promise.resolve(true);
+    if(bundlePromise) return bundlePromise;
+    bundlePromise=new Promise(function(resolve){
+      var done=false;
+      var timer=setTimeout(function(){ finish(false); },8000);
+      function finish(ok){
+        if(done) return; done=true; clearTimeout(timer);
+        if(!ok) bundlePromise=null;
+        resolve(ok && bundleReady());
+      }
+      var s=document.createElement("script");
+      s.src="https://cdn.jsdelivr.net/npm/@strudel/web@1.4.0/dist/index.js";
+      s.onload=function(){ finish(true); };
+      s.onerror=function(){ finish(false); };
+      document.head.appendChild(s);
+    });
+    return bundlePromise;
   }
-  function markFailed(){
-    failed=true;
-    var owner=activeOwner; activeOwner=null;
-    if(owner && statusCb[owner])
-      statusCb[owner]("Strudelで鳴らせなかったので内蔵音源で再生中","err");
+  /* must run synchronously inside a user gesture (tap/click) */
+  function unlock(){
+    if(!bundleReady()) return;
+    ensureInit();
+    var ac=strudelCtx();
+    if(ac && ac.state!=="running"){
+      try{
+        var p=ac.resume();
+        if(p && p.catch) p.catch(function(){});
+      }catch(e){}
+      try{ /* classic iOS unlock: play a silent buffer in the gesture */
+        var buf=ac.createBuffer(1,1,ac.sampleRate);
+        var src=ac.createBufferSource();
+        src.buffer=buf; src.connect(ac.destination); src.start(0);
+      }catch(e){}
+    }
+    if(!audioInitDone && window.strudel && window.strudel.initAudio){
+      audioInitDone=true;
+      try{
+        var q=window.strudel.initAudio();
+        if(q && q.catch) q.catch(function(){ audioInitDone=false; });
+      }catch(e){ audioInitDone=false; }
+    }
+  }
+  function withTimeout(promise,ms){
+    return new Promise(function(resolve,reject){
+      var timer=setTimeout(function(){ reject(new Error("timeout")); },ms);
+      Promise.resolve(promise).then(function(v){ clearTimeout(timer); resolve(v); },
+        function(e){ clearTimeout(timer); reject(e); });
+    });
+  }
+  function waitRunning(ms){
+    return new Promise(function(resolve){
+      var waited=0;
+      (function poll(){
+        if(ctxRunning()){ resolve(true); return; }
+        if(waited>=ms){ resolve(false); return; }
+        waited+=100;
+        setTimeout(poll,100);
+      })();
+    });
+  }
+  function doEvaluate(code){
+    if(!code){
+      if(typeof window.hush==="function"){ try{ window.hush(); }catch(e){} }
+      return Promise.resolve(true);
+    }
+    evalError=null;
+    var r;
+    try{ r=window.evaluate(code); }
+    catch(e){ return Promise.resolve(false); }
+    /* evaluate() swallows errors internally: it resolves with the
+       pattern on success and undefined (plus onEvalError) on failure */
+    return Promise.resolve(r).then(function(pattern){
+      return !evalError && !!pattern;
+    },function(){ return false; });
+  }
+  function setStatus(owner,msg,kind){
+    if(statusCb[owner]) statusCb[owner](msg,kind);
+  }
+  function fallback(owner,msg,retryable){
+    if(soundingOwner===owner) soundingOwner=null;
+    pendingRetry=!!retryable;
+    setStatus(owner,msg,"err");
+  }
+  function startWatchdog(){
+    if(watchdog) return;
+    watchdogMisses=0;
+    watchdog=setInterval(function(){
+      if(!activeOwner){
+        clearInterval(watchdog); watchdog=null; return;
+      }
+      if(soundingOwner===activeOwner){
+        if(ctxRunning()){ watchdogMisses=0; return; }
+        var ac=strudelCtx();
+        if(ac){ try{ var p=ac.resume(); if(p&&p.catch)p.catch(function(){}); }catch(e){} }
+        if(++watchdogMisses>=2){
+          watchdogMisses=0;
+          fallback(activeOwner,
+            "Strudelの音声が止まったので内蔵音源で再生中（画面をタップすると再試行）",true);
+        }
+      }else if(pendingRetry && ctxRunning() && !startingOwner){
+        tryStart(activeOwner);
+      }
+    },700);
+  }
+  function tryStart(owner){
+    if(startingOwner===owner || activeOwner!==owner) return;
+    var gen=++startGen;
+    startingOwner=owner;
+    function current(){ return gen===startGen && activeOwner===owner; }
+    function done(){ if(startingOwner===owner) startingOwner=null; }
+    loadBundleFallback().then(function(ready){
+      if(!current()){ done(); return; }
+      if(!ready){
+        fallback(owner,"Strudelを読み込めなかったので内蔵音源で再生中",false);
+        done(); return;
+      }
+      unlock();
+      withTimeout(ensureInit(),10000).then(function(ok){
+        if(!current()) return null;
+        if(!ok) throw new Error("init failed");
+        return waitRunning(2500);
+      }).then(function(running){
+        if(!current() || running===null) return null;
+        if(!running){
+          fallback(owner,
+            "Strudelの音声を開始できなかったので内蔵音源で再生中（画面をタップすると再試行）",true);
+          return null;
+        }
+        return doEvaluate(pendingCode);
+      }).then(function(ok){
+        if(ok===null) return;
+        if(!current()){
+          if(!activeOwner && typeof window.hush==="function"){
+            try{ window.hush(); }catch(e){}
+          }
+          return;
+        }
+        if(!ok){
+          fallback(owner,"Strudelで鳴らせなかったので内蔵音源で再生中",false);
+          return;
+        }
+        if(!ctxRunning()){
+          fallback(owner,
+            "Strudelの音声を開始できなかったので内蔵音源で再生中（画面をタップすると再試行）",true);
+          return;
+        }
+        soundingOwner=owner;
+        pendingRetry=false;
+        setStatus(owner,"Strudelで再生中（編集は次のサイクルから反映）","ok");
+        startWatchdog();
+      }).catch(function(){
+        if(current())
+          fallback(owner,
+            "Strudelの読み込みに失敗したので内蔵音源で再生中（画面をタップすると再試行）",true);
+      }).then(done,done);
+    });
   }
   function play(owner,code,onStatus){
     statusCb[owner]=onStatus;
-    if(!available()){
-      if(onStatus) onStatus("Strudelを読み込めなかったので内蔵音源で再生中","err");
-      return false;
-    }
     activeOwner=owner;
-    ensureInit().then(function(ok){
-      if(!ok){ markFailed(); return; }
-      if(activeOwner!==owner) return;
-      try{
-        doEvaluate(code);
-        if(onStatus) onStatus("Strudelで再生中（編集は次のサイクルから反映）","ok");
-      }catch(e){ markFailed(); }
-    });
+    soundingOwner=null;
+    pendingCode=code;
+    pendingRetry=true;
+    initFailed=false; /* one fresh init attempt per play press */
+    startGen++;
+    unlock(); /* synchronous: play() is called from the click handler */
+    setStatus(owner,"Strudel読み込み中…（内蔵音源で再生中）","ok");
+    startWatchdog();
+    tryStart(owner);
     return true;
   }
   function update(owner,code){
-    if(activeOwner!==owner || !available()) return;
+    if(activeOwner!==owner) return;
     pendingCode=code;
+    if(soundingOwner!==owner){
+      /* edited code may fix an evaluate error; also covers the
+         still-loading case (tryStart reads the latest pendingCode) */
+      pendingRetry=true;
+      tryStart(owner);
+      return;
+    }
     clearTimeout(updateTimer);
     updateTimer=setTimeout(function(){
-      if(activeOwner!==owner) return;
-      ensureInit().then(function(ok){
-        if(!ok || activeOwner!==owner) return;
-        try{ doEvaluate(pendingCode); }catch(e){ markFailed(); }
+      if(activeOwner!==owner || soundingOwner!==owner) return;
+      doEvaluate(pendingCode).then(function(ok){
+        if(activeOwner!==owner) return;
+        if(!ok)
+          fallback(owner,"Strudelで鳴らせなかったので内蔵音源で再生中",false);
+        else if(!ctxRunning())
+          fallback(owner,
+            "Strudelの音声が止まったので内蔵音源で再生中（画面をタップすると再試行）",true);
       });
     },150);
   }
   function stop(owner){
     if(activeOwner!==owner) return;
     activeOwner=null;
+    soundingOwner=null;
+    pendingRetry=false;
+    startGen++;
     clearTimeout(updateTimer);
     if(typeof window.hush==="function"){ try{ window.hush(); }catch(e){} }
   }
-  /* warm up (load samples) on first touch so playback starts in sync */
-  document.addEventListener("pointerdown",function(){ ensureInit(); },{once:true});
+  /* unlock / retry on any tap: covers the first interaction being a
+     pad or grid cell (whose pointerdown preventDefault suppresses the
+     mousedown Strudel itself listens for), and lets a tap during
+     fallback playback switch over to Strudel once audio can start */
+  function onGesture(){
+    var needRetry=!!(activeOwner && soundingOwner!==activeOwner && pendingRetry);
+    if(ctxRunning() && !needRetry) return;
+    if(needRetry) initFailed=false;
+    unlock();
+    if(needRetry) tryStart(activeOwner);
+  }
+  ["pointerdown","touchend","click"].forEach(function(ev){
+    document.addEventListener(ev,onGesture,{capture:true,passive:true});
+  });
   return {
     play:play, update:update, stop:stop,
-    isActive:function(owner){ return activeOwner===owner && available(); },
-    available:available
+    /* true only once Strudel is confirmed actually sounding; until
+       then the built-in synth plays every layer so nothing is silent */
+    isActive:function(owner){ return soundingOwner===owner && ctxRunning(); },
+    available:bundleReady
   };
 })();
 </script>
