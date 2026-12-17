@@ -539,7 +539,27 @@ window.__strudelEngine=(function(){
       audioInitDone=false;
       var r=window.initStrudel({
         audioContext:injectedCtx,
-        prebake:function(){ return ns().samples("github:tidalcycles/dirt-samples"); },
+        prebake:function(){
+          /* dirt-samples alone has no "oh", "rim" or "piano" (verified
+             against its strudel.json): those only resolve through the
+             drum-machine map (s("oh").bank("RolandTR808") ->
+             RolandTR808_oh) and the piano map, like the official REPL
+             prebake. Without them the loop was silent for open hat,
+             metal (rim) and piano while previews fell back to the
+             built-in synth. allSettled: one map failing must not kill
+             the others; preload verification below reports misses. */
+          var maps=[
+            "github:tidalcycles/dirt-samples",
+            "https://strudel.b-cdn.net/tidal-drum-machines.json",
+            "https://strudel.b-cdn.net/piano.json"
+          ];
+          return Promise.allSettled(maps.map(function(m){
+            return ns().samples(m);
+          })).then(function(results){
+            if(results.every(function(r){ return r.status==="rejected"; }))
+              throw new Error("sample maps failed to load");
+          });
+        },
         onEvalError:function(e){ evalError=e; }
       });
       initPromise=Promise.resolve(r).then(function(){
@@ -598,7 +618,8 @@ window.__strudelEngine=(function(){
   var SAMPLE_SOUNDS={bd:1,cp:1,sd:1,hh:1,oh:1,rim:1,piano:1};
   function sampleKey(control){
     return control.s==="piano"
-      ? "piano:"+(control.note||"c4") : control.s;
+      ? "piano:"+(control.note||"c4")
+      : control.s+(control.bank?"|"+control.bank:"");
   }
   /* silent trigger that only fetches+decodes the buffer; the superdough
      promise resolves once loading finished (even though the silent hit
@@ -610,6 +631,7 @@ window.__strudelEngine=(function(){
       return Promise.resolve(false);
     var silent={s:control.s,gain:0,postgain:0};
     if(control.note) silent.note=control.note;
+    if(control.bank) silent.bank=control.bank;
     try{
       return Promise.resolve(
         ns().superdough(silent,ac.currentTime+0.05,0.1,0.5,0)
@@ -620,8 +642,13 @@ window.__strudelEngine=(function(){
   function preloadSamples(){
     if(preloaded || typeof ns().superdough!=="function") return;
     preloaded=true;
-    var jobs=["bd","cp","sd","hh","oh","rim"].map(function(name){
+    var jobs=["bd","cp","sd","hh"].map(function(name){
       return loadSampleKey(name,{s:name});
+    });
+    /* oh/rim exist only as drum-machine bank sounds */
+    ["oh","rim"].forEach(function(name){
+      jobs.push(loadSampleKey(name+"|RolandTR808",
+        {s:name,bank:"RolandTR808"}));
     });
     jobs.push(loadSampleKey("piano:c4",{s:"piano",note:"c4"}));
     preloadPromise=Promise.all(jobs);
@@ -646,7 +673,15 @@ window.__strudelEngine=(function(){
       var ac=strudelCtx();
       var p=ns().superdough(control,ac.currentTime+0.02,
         Math.max(0.03,dur||0.1),cps||0.55,0);
-      if(p && p.catch) p.catch(function(){});
+      if(p && p.catch) p.catch(function(){
+        /* e.g. "sound not found": forget the loaded mark so the next
+           preview of this sound uses the built-in synth instead of
+           going silent, and retry the buffer load */
+        if(control && SAMPLE_SOUNDS[control.s]){
+          delete loadedKeys[sampleKey(control)];
+          loadSampleKey(sampleKey(control),control);
+        }
+      });
       return true;
     }catch(e){ return false; }
   }
@@ -1246,14 +1281,14 @@ var PAD_DEFS=[
   {name:"f4",sub:"ファ",kind:"note",token:"f4",cls:"melody",color:"#7ee8fa",mods:{wave:"triangle",gain:0.34,room:0.4,delay:0.2,release:0.3}},
   {name:"g4",sub:"ソ",kind:"note",token:"g4",cls:"melody",color:"#7ee8fa",mods:{wave:"triangle",gain:0.34,room:0.4,delay:0.2,release:0.3}},
   {name:"a4",sub:"ラ",kind:"note",token:"a4",cls:"melody",color:"#7ee8fa",mods:{wave:"triangle",gain:0.34,room:0.4,delay:0.2,release:0.3}},
-  {name:"金属音",sub:"rim",kind:"drum",token:"rim",cls:"metal",color:"#ffb454",mods:{gain:0.5,crush:6,room:0.3}},
+  {name:"金属音",sub:"rim",kind:"drum",token:"rim",cls:"metal",color:"#ffb454",mods:{gain:0.5,crush:6,room:0.3},suffix:'.bank("RolandTR808").crush(6).room(0.3).gain(0.5)'},
   {name:"ベース D",sub:"d2",kind:"note",token:"d2",cls:"bass",color:"#ff9f43",mods:{wave:"sawtooth",gain:0.4,lpf:650,shape:0.15,release:0.12}},
   {name:"ベース F",sub:"f2",kind:"note",token:"f2",cls:"bass",color:"#ff9f43",mods:{wave:"sawtooth",gain:0.4,lpf:650,shape:0.15,release:0.12}},
   {name:"ベース A",sub:"a2",kind:"note",token:"a2",cls:"bass",color:"#ff9f43",mods:{wave:"sawtooth",gain:0.4,lpf:650,shape:0.15,release:0.12}},
-  {name:"キック",sub:"bd",kind:"drum",token:"bd",cls:"drum",color:"#c6f24e",mods:{gain:0.85,shape:0.2}},
-  {name:"スネア",sub:"sd",kind:"drum",token:"sd",cls:"drum",color:"#ff7a9c",mods:{gain:0.55,room:0.25}},
-  {name:"ハット",sub:"hh",kind:"drum",token:"hh",cls:"drum",color:"#4fd8e8",mods:{gain:0.4,hpf:6000}},
-  {name:"開いたハット",sub:"oh",kind:"drum",token:"oh",cls:"drum",color:"#8ff0ff",mods:{gain:0.42}}
+  {name:"キック",sub:"bd",kind:"drum",token:"bd",cls:"drum",color:"#c6f24e",mods:{gain:0.85,shape:0.2},suffix:".shape(0.2).gain(0.85)"},
+  {name:"スネア",sub:"sd",kind:"drum",token:"sd",cls:"drum",color:"#ff7a9c",mods:{gain:0.55,room:0.25},suffix:".room(0.25).gain(0.55)"},
+  {name:"ハット",sub:"hh",kind:"drum",token:"hh",cls:"drum",color:"#4fd8e8",mods:{gain:0.4,hpf:6000},suffix:".hpf(6000).gain(0.4)"},
+  {name:"開いたハット",sub:"oh",kind:"drum",token:"oh",cls:"drum",color:"#8ff0ff",mods:{gain:0.42},suffix:'.bank("RolandTR808").gain(0.42)'}
 ];
 var padState={playing:false,recording:false,quantize:true,bpm:132,bars:1,startGen:0,
   step:0,nextTime:0,timer:null,queue:[],hits:[],anchorTime:0,anchorPos:0,curStep:-1,
@@ -1303,7 +1338,11 @@ function playPadSound(i,t){ playDefSound(PAD_DEFS[i],t); }
    (lpf->cutoff, hpf->hcutoff, lpq->resonance, verified on the bundle) */
 function padControl(def){
   var mods=def.mods||{}, c={postgain:0.7};
-  if(def.kind==="drum") c.s=def.token;
+  if(def.kind==="drum"){
+    c.s=def.token;
+    /* oh/rim only exist as drum-machine bank sounds (see prebake) */
+    if(def.token==="oh"||def.token==="rim") c.bank="RolandTR808";
+  }
   else{
     c.note=def.token;
     var m=/\.s\("([^"]+)"\)/.exec(def.suffix||"");
@@ -1458,12 +1497,12 @@ var PAD_LIBRARY=[
     {name:"波",sub:"sea",kind:"drum",token:"sea",cls:"melody",color:"#7ee8fa",machine:true,mods:{gain:0.55},suffix:".gain(0.55)"}
   ]},
   {group:"ドラム",items:[
-    {name:"キック",sub:"bd",kind:"drum",token:"bd",cls:"drum",color:"#c6f24e",mods:{gain:0.85,shape:0.2},suffix:".gain(0.85)"},
+    {name:"キック",sub:"bd",kind:"drum",token:"bd",cls:"drum",color:"#c6f24e",mods:{gain:0.85,shape:0.2},suffix:".shape(0.2).gain(0.85)"},
     {name:"クラップ",sub:"cp",kind:"drum",token:"cp",cls:"drum",color:"#ff7a9c",mods:{gain:0.5,room:0.25},suffix:".room(0.25).gain(0.5)"},
     {name:"スネア",sub:"sd",kind:"drum",token:"sd",cls:"drum",color:"#ff7a9c",mods:{gain:0.55,room:0.25},suffix:".room(0.25).gain(0.55)"},
-    {name:"ハット",sub:"hh",kind:"drum",token:"hh",cls:"drum",color:"#4fd8e8",mods:{gain:0.4,hpf:6000},suffix:".gain(0.4)"},
-    {name:"開いたハット",sub:"oh",kind:"drum",token:"oh",cls:"drum",color:"#8ff0ff",mods:{gain:0.42},suffix:".gain(0.42)"},
-    {name:"金属音",sub:"rim",kind:"drum",token:"rim",cls:"metal",color:"#ffb454",mods:{gain:0.5,crush:6,room:0.3},suffix:".crush(6).room(0.3).gain(0.5)"}
+    {name:"ハット",sub:"hh",kind:"drum",token:"hh",cls:"drum",color:"#4fd8e8",mods:{gain:0.4,hpf:6000},suffix:".hpf(6000).gain(0.4)"},
+    {name:"開いたハット",sub:"oh",kind:"drum",token:"oh",cls:"drum",color:"#8ff0ff",mods:{gain:0.42},suffix:'.bank("RolandTR808").gain(0.42)'},
+    {name:"金属音",sub:"rim",kind:"drum",token:"rim",cls:"metal",color:"#ffb454",mods:{gain:0.5,crush:6,room:0.3},suffix:'.bank("RolandTR808").crush(6).room(0.3).gain(0.5)'}
   ]},
   {group:"音程あり",items:[
     {name:"ベース D",sub:"d2",kind:"note",token:"d2",cls:"bass",color:"#ff9f43",mods:{wave:"sawtooth",gain:0.4,lpf:650,shape:0.15,release:0.12},suffix:'.s("sawtooth").lpf(650).gain(0.4)'},
@@ -2196,6 +2235,11 @@ function parseMods(rest,mods,warnings){
       }
       continue;
     }
+    if(name==="bank"){
+      var bq=/["']([^"']*)["']/.exec(arg);
+      if(bq) mods.bank=bq[1];
+      continue;
+    }
     if(!KNOWN_MODS[name]){
       warnings.push("."+name+"() は対応していないので無視するよ");
       continue;
@@ -2570,8 +2614,8 @@ setcpm(147/4)
 $: s("bd*4").shape(0.35).gain(0.9)
 $: s("~ cp ~ cp").room(0.25).gain(0.5)
 $: s("hh*16").hpf(6000).gain(0.2)
-$: s("~ oh ~ oh ~ oh ~ [oh oh]").gain(0.32)
-$: s("rim ~ ~ rim ~ rim ~ ~").speed("<1 1.5 0.75 2>").crush(6).pan("<0.2 0.8>").gain(0.45)
+$: s("~ oh ~ oh ~ oh ~ [oh oh]").bank("RolandTR808").gain(0.32)
+$: s("rim ~ ~ rim ~ rim ~ ~").bank("RolandTR808").speed("<1 1.5 0.75 2>").crush(6).pan("<0.2 0.8>").gain(0.45)
 
 $: note("d1*16").s("sawtooth")
   .lpf(sine.range(250, 1400).slow(8)).lpq(8)
@@ -2592,7 +2636,7 @@ setcpm(126/4)
 $: s("bd*4").gain(0.8)
 $: s("~ cp ~ cp").room(0.3).gain(0.45)
 $: s("hh*8").gain(0.22)
-$: s("~ oh ~ oh ~ oh ~ oh").gain(0.3)
+$: s("~ oh ~ oh ~ oh ~ oh").bank("RolandTR808").gain(0.3)
 
 $: note("a1 ~ a1 ~ f1 ~ g1 ~").s("sawtooth").lpf(650).gain(0.45)
 $: note("<[a3,c4,e4] [f3,a3,c4] [c4,e4,g4] [g3,b3,d4]>")
@@ -2608,7 +2652,7 @@ setcpm(152/4)
 $: s("bd*4").shape(0.55).gain(0.85)
 $: s("~ sd ~ sd").crush(5).room(0.2).gain(0.55)
 $: s("hh*16").hpf(7000).gain(0.16)
-$: s("rim ~ rim ~ ~ rim ~ [rim rim]").speed("<1 2 0.75 1.5>")
+$: s("rim ~ rim ~ ~ rim ~ [rim rim]").bank("RolandTR808").speed("<1 2 0.75 1.5>")
   .crush(5).pan("<0.15 0.85>").gain(0.5)
 
 $: note("eb1*16").s("sawtooth")
@@ -2641,7 +2685,7 @@ setcpm(120/4)
 
 $: s("bd*4").shape(0.15).gain(0.75)
 $: s("~ hh ~ hh").gain(0.18)
-$: s("rim ~ ~ ~ ~ ~ rim ~").speed("<0.75 1 1.5>")
+$: s("rim ~ ~ ~ ~ ~ rim ~").bank("RolandTR808").speed("<0.75 1 1.5>")
   .pan("<0.2 0.8>").room(0.6).gain(0.32)
 
 $: note("f1 ~ ~ f1 ~ ~ ab1 ~").s("sine").gain(0.65)
@@ -3340,7 +3384,11 @@ function layerControl(layer,tok,bar,step){
     var v=resolveMod(mods[key],bar,frac,null);
     return (typeof v==="number"&&isFinite(v))?v:null;
   }
-  if(layer.kind==="drum") c.s=tok;
+  if(layer.kind==="drum"){
+    c.s=tok;
+    if(mods.bank) c.bank=mods.bank;
+    else if(tok==="oh"||tok==="rim") c.bank="RolandTR808";
+  }
   else{ c.note=tok; c.s=mods.wave||"triangle"; }
   ["gain","room","delay","shape","crush","attack","release","pan","speed"]
     .forEach(function(k){
@@ -3710,9 +3758,10 @@ var LAYER_PALETTE=[
     {label:"ハイハット",sub:"hh",kind:"drum",token:"hh",
      mods:{gain:0.25},suffix:".gain(0.25)"},
     {label:"オープンハット",sub:"oh",kind:"drum",token:"oh",
-     mods:{gain:0.3},suffix:".gain(0.3)"},
+     mods:{gain:0.3,bank:"RolandTR808"},suffix:'.bank("RolandTR808").gain(0.3)'},
     {label:"金属音",sub:"rim",kind:"drum",token:"rim",
-     mods:{gain:0.45,crush:6,room:0.3},suffix:".crush(6).room(0.3).gain(0.45)"}
+     mods:{gain:0.45,crush:6,room:0.3,bank:"RolandTR808"},
+     suffix:'.bank("RolandTR808").crush(6).room(0.3).gain(0.45)'}
   ]},
   {group:"和音",items:[
     {label:"パッド和音",sub:"supersaw・長く伸びる",kind:"note",token:"d3",
