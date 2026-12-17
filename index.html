@@ -11,6 +11,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Strudel Sequencer">
+<script src="https://unpkg.com/@strudel/web@1.4.0"></script>
 <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' rx='36' fill='%230b0e14'/%3E%3Cg%3E%3Crect x='22' y='22' width='38' height='38' rx='9' fill='%234fd8e8'/%3E%3Crect x='70' y='22' width='38' height='38' rx='9' fill='%237ee8fa'/%3E%3Crect x='118' y='22' width='38' height='38' rx='9' fill='%234fd8e8'/%3E%3Crect x='22' y='70' width='38' height='38' rx='9' fill='%23ffb454'/%3E%3Crect x='70' y='70' width='38' height='38' rx='9' fill='%23c6f24e'/%3E%3Crect x='118' y='70' width='38' height='38' rx='9' fill='%23ff7a9c'/%3E%3Crect x='22' y='118' width='136' height='16' rx='8' fill='%2326304a'/%3E%3Crect x='22' y='118' width='38' height='16' rx='8' fill='%23c6f24e'/%3E%3Crect x='94' y='118' width='38' height='16' rx='8' fill='%234fd8e8'/%3E%3C/g%3E%3C/svg%3E">
 <style>
 :root{color-scheme:dark;--bg:#0b0e14;--panel:#131824;--panel2:#1a2133;--line:#26304a;--ink:#e8edf7;--muted:#93a0ba;--accent:#c6f24e;--rec:#ff5d73;--err:#ff8fa3;--tabh:52px;}
@@ -446,6 +447,89 @@ body.play-open #tab-seq .app{padding-bottom:calc(max(env(safe-area-inset-bottom,
   </div>
 </div>
 </section>
+
+<script>
+/* ---------- real Strudel engine (@strudel/web) ----------
+   Standard layers are played by evaluating the generated Strudel program.
+   Machine / fun synth sounds (no Strudel standard sample) and one-shot
+   previews / held keyboard notes stay on the built-in synth (hybrid).
+   If the CDN bundle is unavailable, playback falls back to the built-in
+   synth entirely so the app never goes silent. */
+window.__strudelEngine=(function(){
+  var inited=false, initPromise=null, activeOwner=null, failed=false;
+  var updateTimer=null, pendingCode=null, statusCb={};
+  function available(){
+    /* evaluate/hush/samples globals appear only after initStrudel() */
+    return !failed && typeof window.initStrudel==="function";
+  }
+  function ensureInit(){
+    if(inited) return Promise.resolve(true);
+    if(initPromise) return initPromise;
+    if(!available()) return Promise.resolve(false);
+    try{
+      var r=window.initStrudel({
+        prebake:function(){ return window.samples("github:tidalcycles/dirt-samples"); }
+      });
+      initPromise=Promise.resolve(r).then(function(){ inited=true; return true; },
+        function(){ failed=true; return false; });
+    }catch(e){ failed=true; initPromise=Promise.resolve(false); }
+    return initPromise;
+  }
+  function doEvaluate(code){
+    if(!code){ window.hush(); return; }
+    var r=window.evaluate(code);
+    if(r && typeof r.catch==="function") r.catch(function(){ markFailed(); });
+  }
+  function markFailed(){
+    failed=true;
+    var owner=activeOwner; activeOwner=null;
+    if(owner && statusCb[owner])
+      statusCb[owner]("Strudelで鳴らせなかったので内蔵音源で再生中","err");
+  }
+  function play(owner,code,onStatus){
+    statusCb[owner]=onStatus;
+    if(!available()){
+      if(onStatus) onStatus("Strudelを読み込めなかったので内蔵音源で再生中","err");
+      return false;
+    }
+    activeOwner=owner;
+    ensureInit().then(function(ok){
+      if(!ok){ markFailed(); return; }
+      if(activeOwner!==owner) return;
+      try{
+        doEvaluate(code);
+        if(onStatus) onStatus("Strudelで再生中（編集は次のサイクルから反映）","ok");
+      }catch(e){ markFailed(); }
+    });
+    return true;
+  }
+  function update(owner,code){
+    if(activeOwner!==owner || !available()) return;
+    pendingCode=code;
+    clearTimeout(updateTimer);
+    updateTimer=setTimeout(function(){
+      if(activeOwner!==owner) return;
+      ensureInit().then(function(ok){
+        if(!ok || activeOwner!==owner) return;
+        try{ doEvaluate(pendingCode); }catch(e){ markFailed(); }
+      });
+    },150);
+  }
+  function stop(owner){
+    if(activeOwner!==owner) return;
+    activeOwner=null;
+    clearTimeout(updateTimer);
+    if(typeof window.hush==="function"){ try{ window.hush(); }catch(e){} }
+  }
+  /* warm up (load samples) on first touch so playback starts in sync */
+  document.addEventListener("pointerdown",function(){ ensureInit(); },{once:true});
+  return {
+    play:play, update:update, stop:stop,
+    isActive:function(owner){ return activeOwner===owner && available(); },
+    available:available
+  };
+})();
+</script>
 <script>
 (function(){
 "use strict";
@@ -761,7 +845,7 @@ var PAD_DEFS=[
 ];
 var padState={playing:false,recording:false,quantize:true,bpm:132,bars:1,
   step:0,nextTime:0,timer:null,queue:[],hits:[],anchorTime:0,anchorPos:0,curStep:-1};
-var padEls=[],padDots=[],padCodeText="";
+var padEls=[],padDots=[],padCodeText="",padStrudelCode="";
 var padPlayBtn=document.getElementById("padPlay");
 var padRecordBtn=document.getElementById("padRecord");
 var padStatusEl=document.getElementById("padStatus");
@@ -845,6 +929,7 @@ function padPatternFor(i,key){
 }
 function updatePadCode(){
   var lines=["// パッドで録った"+padState.bars+"小節ループ（Dマイナー）","setcpm("+padState.bpm+"/4)",""];
+  var playLines=["setcpm("+padState.bpm+"/4)"];
   var any=false;
   var order=[12,13,14,15,8,9,10,11,4,5,6,7,0,1,2,3];
   order.forEach(function(i){
@@ -876,11 +961,18 @@ function updatePadCode(){
     lines.push((def.machine
       ? "// "+def.name+"（合成音。Strudel標準サンプルに無いので差し替え前提）\n"
       : "")+"$: "+fn+"(\""+pat+"\")"+suffix);
+    /* machine/fun sounds have no Strudel standard sample: they stay on
+       the built-in synth (hybrid), everything else is really evaluated */
+    if(!def.machine)
+      playLines.push("$: "+fn+"(\""+pat+"\")"+suffix+".postgain(0.7)");
     });
   });
   if(!any) lines.push("// まだ何も録れていない。録音ONでパッドを叩いてみて");
   padCodeText=lines.join("\n");
+  padStrudelCode=playLines.length>1?playLines.join("\n"):"";
   document.getElementById("padCode").textContent=padCodeText;
+  if(padState.playing)
+    window.__strudelEngine.update("pad",padStrudelCode);
 }
 function refreshPadUI(){ paintPadCounts(); updatePadCode(); }
 function hitPad(i){
@@ -1069,8 +1161,10 @@ function setPadBars(n){
 }
 function schedulePadStep(step,t){
   var dur=padStepDur();
+  var strudelOn=window.__strudelEngine.isActive("pad");
   padState.hits.forEach(function(h){
     if(Math.floor(h.step)!==step) return;
+    if(strudelOn && !hitDef(h).machine) return;
     playDefSound(hitDef(h),t+(h.step-Math.floor(h.step))*dur);
   });
 }
@@ -1108,11 +1202,15 @@ function startPadLoop(){
   padPlayBtn.textContent="■ 停止";
   padPlayBtn.classList.add("playing");
   setPadStatus(padState.recording?"●録音中。パッドを叩くとループに重なるよ":"ループ再生中。録音をONにすると、叩いた音が重なるよ","ok");
+  window.__strudelEngine.play("pad",padStrudelCode,function(msg,kind){
+    if(padState.playing) setPadStatus(msg,kind);
+  });
   paintPadCounts();
 }
 function stopPadLoop(){
   if(!padState.playing) return;
   padState.playing=false;
+  window.__strudelEngine.stop("pad");
   clearInterval(padState.timer);
   padState.queue=[]; padState.curStep=-1;
   padDots.forEach(function(d){ d.classList.remove("now"); });
@@ -2074,7 +2172,7 @@ var live={
   curBar:-1, curStep:-1
 };
 var cellEls=[]; /* [layer][step] buttons for the editing bar */
-var playerCodeText="";
+var playerCodeText="",playerStrudelCode="";
 
 /* ---------- undo / redo: layer-state snapshots (max 50) ---------- */
 var seqHistory=[], seqFuture=[];
@@ -2937,6 +3035,7 @@ function updateCode(){
     "setcpm("+live.bpm+"/4)",
     ""
   ];
+  var playLines=["setcpm("+live.bpm+"/4)"];
   live.state.layers.forEach(function(layer){
     var fn=(layer.kind==="drum")?"s":"note";
     var suffix=stripSlowFast(layer.suffix)
@@ -2946,8 +3045,14 @@ function updateCode(){
       (layer.machine?"（機械音は合成音。Strudel標準サンプルに無いので差し替え前提）":""));
     lines.push((layer.enabled?"":"// ")+"$: "+fn+"(\""+
       layerPattern(layer)+"\")"+suffix);
+    /* machine/fun layers stay on the built-in synth (hybrid) */
+    if(layer.enabled && !layer.machine)
+      playLines.push("$: "+fn+"(\""+layerPattern(layer)+"\")"+suffix+".postgain(0.7)");
   });
   playerCodeText=lines.join("\n");
+  playerStrudelCode=playLines.length>1?playLines.join("\n"):"";
+  if(live.playing)
+    window.__strudelEngine.update("seq",playerStrudelCode);
   document.getElementById("generatedCode").textContent=playerCodeText;
 }
 function syncBpmUI(){
@@ -3306,8 +3411,10 @@ function loadPreset(idx,statusMsg){
 /* playback: schedule step by step so edits land on the next step */
 function schedulePlayerStep(bar,step,totalBar,t){
   var stepDur=60/live.bpm/4;
+  var strudelOn=window.__strudelEngine.isActive("seq");
   live.state.layers.forEach(function(layer){
     if(!layer.enabled) return;
+    if(strudelOn && !layer.machine) return;
     var cell=layer.cells[bar][step];
     if(!cell) return;
     var mods=cellMods(layer,cell);
@@ -3370,10 +3477,14 @@ function startLivePlayer(){
   playerPlayBtn.textContent="■ 停止";
   playerPlayBtn.classList.add("playing");
   setPlayerStatus("再生中","ok");
+  window.__strudelEngine.play("seq",playerStrudelCode,function(msg,kind){
+    if(live.playing) setPlayerStatus(msg,kind);
+  });
 }
 function stopLivePlayer(){
   if(!live.playing) return;
   live.playing=false;
+  window.__strudelEngine.stop("seq");
   clearInterval(live.timer);
   live.queue=[];
   live.curBar=-1; live.curStep=-1;
