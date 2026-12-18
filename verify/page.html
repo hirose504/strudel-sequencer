@@ -1,0 +1,330 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Strudel Sequencer rebuild verification</title>
+<script src="/.cache/bundle.js"></script>
+<script>
+/* Verification cases for the Strudel-native rebuild (SPEC-rebuild.md §8).
+   Runs against the real @strudel/web@1.4.0 bundle in headless Chrome.
+   Sample maps/files are served locally (Chrome in this VM cannot reach
+   the public web); the maps are the real ones, _base rewritten to the
+   local copies of the same files. */
+window.__result = { case: new URLSearchParams(location.search).get('case') };
+const R = window.__result, S = window.strudel;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function wavBlob(samples, sr) {
+  const n = samples.length, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  ws(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); ws(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  ws(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    const x = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i * 2, x * 32767, true);
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+/* Capture everything that reaches ctx.destination (analyser tap). */
+function makeCapture(ctx) {
+  const cap = ctx.createScriptProcessor(2048, 2, 2), chunks = [];
+  cap.onaudioprocess = e => chunks.push({
+    t: ctx.currentTime, data: Array.from(e.inputBuffer.getChannelData(0)),
+  });
+  const analyser = ctx.createAnalyser(); analyser.fftSize = 2048;
+  const orig = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function (d, ...r) {
+    const x = orig.call(this, d, ...r);
+    if (d === ctx.destination) { try { orig.call(this, analyser); } catch (e) {} }
+    return x;
+  };
+  analyser.connect(cap);
+  const mute = ctx.createGain(); mute.gain.value = 0;
+  cap.connect(mute); mute.connect(ctx.destination);
+  const sr = ctx.sampleRate;
+  function rmsWin(t0, t1) {
+    let s = 0, n = 0, pk = 0;
+    for (const c of chunks) {
+      const end = c.t, start = end - c.data.length / sr;
+      for (let i = 0; i < c.data.length; i++) {
+        const tt = start + i / sr;
+        if (tt >= t0 && tt < t1) { s += c.data[i] * c.data[i]; n++; pk = Math.max(pk, Math.abs(c.data[i])); }
+      }
+    }
+    return { rms: n ? Math.sqrt(s / n) : null, peak: pk };
+  }
+  function maxDelta(t0, t1) {
+    let md = 0, prev = null;
+    for (const c of chunks) {
+      const end = c.t, start = end - c.data.length / sr;
+      for (let i = 0; i < c.data.length; i++) {
+        const tt = start + i / sr;
+        if (prev !== null && tt >= t0 && tt < t1) md = Math.max(md, Math.abs(c.data[i] - prev));
+        prev = c.data[i];
+      }
+    }
+    return md;
+  }
+  /* first 10ms window after t whose RMS drops below frac of refRms */
+  function timeToSilence(t, refRms, frac) {
+    for (let o = 0; o < 0.5; o += 0.01) {
+      if (rmsWin(t + o, t + o + 0.01).rms < refRms * frac) return o;
+    }
+    return null;
+  }
+  return { rmsWin, maxDelta, timeToSilence };
+}
+
+async function initWithMaps(ctx) {
+  await window.initStrudel({
+    audioContext: ctx,
+    prebake: async () => {
+      R.mapResults = (await Promise.allSettled([
+        S.samples('/.cache/local-dirt.json'),
+        S.samples('/.cache/local-dm.json'),
+        S.samples('/.cache/local-piano.json'),
+      ])).map(r => r.status);
+    },
+  });
+  await ctx.resume();
+}
+async function preload(ctx, controls) {
+  for (const c of controls) {
+    try { await S.superdough(Object.assign({ gain: 0 }, c), ctx.currentTime + 0.05, 0.1); } catch (e) {}
+  }
+  await sleep(350);
+}
+/* generated sounds: machine-like burst + sawtooth loop buffer (C4 base) */
+async function registerGenerated() {
+  const sr = 44100, N = Math.floor(sr * 0.4), arr = new Float32Array(N);
+  let seed = 42; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let i = 0; i < N; i++) {
+    const t = i / sr;
+    arr[i] = (Math.sin(2 * Math.PI * 1244 * t) * 0.5 +
+              Math.sin(2 * Math.PI * 2873 * t) * 0.3 +
+              (rnd() * 2 - 1) * 0.2) * Math.exp(-t * 9);
+  }
+  await S.samples({ machine_test: [URL.createObjectURL(wavBlob(arr, sr))] });
+  const saw = new Float32Array(sr * 2);
+  for (let i = 0; i < saw.length; i++) {
+    const ph = (i * 261.63 / sr) % 1; saw[i] = (2 * ph - 1) * 0.5;
+  }
+  await S.samples({ keysaw: [URL.createObjectURL(wavBlob(saw, sr))] });
+}
+
+const cases = {
+  /* c: known-bug workarounds */
+  async 'c-injected-ctx'() {
+    const ctx = new AudioContext();
+    await initWithMaps(ctx);
+    R.state = ctx.state; R.sameCtx = S.getAudioContext() === ctx;
+    R.pass = ctx.state === 'running' && R.sameCtx;
+  },
+  async 'c-noinject-closes'() {
+    await window.initStrudel({ prebake: async () => {} });
+    await sleep(300);
+    const ctx = S.getAudioContext();
+    R.state = ctx && ctx.state;
+    R.pass = R.state === 'closed'; // documents the 1.4.0 bug
+  },
+  async 'c-maps-resolve'() {
+    const ctx = new AudioContext();
+    await initWithMaps(ctx);
+    R.sounds = {};
+    for (const n of ['bd', 'sd', 'hh', 'cp', 'oh', 'rim', 'piano',
+                     'RolandTR808_oh', 'RolandTR808_rim', 'sawtooth']) {
+      R.sounds[n] = !!S.getSound(n);
+    }
+    R.pass = R.sounds.bd && R.sounds.piano && R.sounds.RolandTR808_oh &&
+             R.sounds.RolandTR808_rim && !R.sounds.oh && !R.sounds.rim;
+  },
+  async 'c-hush-and-marker'() {
+    const ctx = new AudioContext();
+    await initWithMaps(ctx);
+    const ticks = [];
+    window.__tick = (h, t, cps) => ticks.push({
+      cycle: h.whole.begin.valueOf(), time: t, cps, ahead: t - ctx.currentTime,
+    });
+    const pat = await S.evaluate(
+      'setcpm(120/4)\n$: s("bd ~ sd ~")\n' +
+      '$: note("c5").gain(0).postgain(0)' +
+      '.onSchedule(function(hap,time,cps){globalThis.__tick(hap,time,cps)})');
+    R.evalOk = !!pat;
+    R.globalHushIsNsHush = window.hush === S.hush;
+    await sleep(2600);
+    R.ticks = ticks;
+    S.hush();
+    const n0 = ticks.length;
+    await sleep(1200);
+    R.ticksAfterNsHush = ticks.length - n0;
+    R.pass = R.evalOk && !R.globalHushIsNsHush && ticks.length >= 2 &&
+             R.ticksAfterNsHush === 0 &&
+             ticks.every(t => t.ahead > 0.05 && t.ahead < 0.35) &&
+             Math.abs(ticks[0].cps - 0.5) < 1e-9;
+  },
+
+  /* a: keyboard hold / pseudo note-off */
+  async 'a-synth-cut-fails'() {
+    const ctx = new AudioContext(); const cap = makeCapture(ctx);
+    await initWithMaps(ctx);
+    await preload(ctx, [{ s: 'hh' }]);
+    const tHold = ctx.currentTime + 0.1;
+    S.superdough({ s: 'sawtooth', note: 'a4', gain: 0.5, cut: 101 }, tHold, 5);
+    await sleep(700);
+    const tChoke = ctx.currentTime + 0.02;
+    S.superdough({ s: 'hh', gain: 0, cut: 101 }, tChoke, 0.05);
+    await sleep(900);
+    R.before = cap.rmsWin(tHold + 0.15, tChoke - 0.05).rms;
+    R.after = cap.rmsWin(tChoke + 0.2, tChoke + 0.7).rms;
+    R.pass = R.after > R.before * 0.8; // documents: synth voices ignore cut
+    S.hush();
+  },
+  async 'a-piano-cut-chokes'() {
+    const ctx = new AudioContext(); const cap = makeCapture(ctx);
+    await initWithMaps(ctx);
+    await preload(ctx, [{ s: 'piano', note: 'c4' }, { s: 'hh' }]);
+    const tHold = ctx.currentTime + 0.1;
+    S.superdough({ s: 'piano', note: 'c4', gain: 0.9, cut: 9 }, tHold, 5);
+    await sleep(700);
+    const tChoke = ctx.currentTime + 0.02;
+    S.superdough({ s: 'hh', gain: 0, cut: 9 }, tChoke, 0.05);
+    await sleep(900);
+    R.before = cap.rmsWin(tHold + 0.15, tChoke - 0.05).rms;
+    R.after = cap.rmsWin(tChoke + 0.2, tChoke + 0.7).rms;
+    R.pass = R.before > 0.01 && R.after < 0.0001;
+  },
+  async 'a-keysaw-hold-choke'() {
+    const ctx = new AudioContext(); const cap = makeCapture(ctx);
+    await initWithMaps(ctx); await registerGenerated();
+    await preload(ctx, [{ s: 'keysaw', note: 'c4' }, { s: 'hh' }]);
+    const tHold = ctx.currentTime + 0.1;
+    S.superdough({ s: 'keysaw', note: 'c4', gain: 0.6, cut: 77, loop: 1 }, tHold, 10);
+    await sleep(1600);
+    const tChoke = ctx.currentTime + 0.02;
+    S.superdough({ s: 'hh', gain: 0, cut: 77 }, tChoke, 0.05);
+    await sleep(900);
+    R.windows = [0, 0.5, 1.0, 1.4].map(o => cap.rmsWin(tHold + o, tHold + o + 0.25).rms);
+    R.after = cap.rmsWin(tChoke + 0.2, tChoke + 0.7).rms;
+    R.toneMaxDelta = cap.maxDelta(tHold + 0.2, tHold + 0.5);
+    R.chokeMaxDelta = cap.maxDelta(tChoke - 0.02, tChoke + 0.08);
+    R.timeToSilence = cap.timeToSilence(tChoke, R.windows[3], 0.05);
+    R.pass = R.windows.every(w => w > 0.1) && R.after < 0.0001 &&
+             R.timeToSilence !== null && R.timeToSilence < 0.1;
+  },
+  async 'a-keysaw-multikey'() {
+    const ctx = new AudioContext(); const cap = makeCapture(ctx);
+    await initWithMaps(ctx); await registerGenerated();
+    await preload(ctx, [{ s: 'keysaw', note: 'c4' }, { s: 'hh' }]);
+    const tHold = ctx.currentTime + 0.1;
+    // one cut group per key: c4 -> 201, e4 -> 202
+    S.superdough({ s: 'keysaw', note: 'c4', gain: 0.6, cut: 201, loop: 1 }, tHold, 10);
+    S.superdough({ s: 'keysaw', note: 'e4', gain: 0.6, cut: 202, loop: 1 }, tHold, 10);
+    await sleep(800);
+    const tChoke = ctx.currentTime + 0.02;
+    S.superdough({ s: 'hh', gain: 0, cut: 201 }, tChoke, 0.05); // release c4 only
+    await sleep(900);
+    R.bothRms = cap.rmsWin(tHold + 0.2, tChoke - 0.05).rms;
+    R.oneLeftRms = cap.rmsWin(tChoke + 0.2, tChoke + 0.7).rms;
+    // single e4 reference level is ~0.173 at gain .6; two keys ~ sqrt2 x
+    R.pass = R.bothRms > 0.2 && R.oneLeftRms > 0.1 && R.oneLeftRms < R.bothRms * 0.85;
+    S.hush();
+  },
+
+  /* b: generated sounds as Strudel samples */
+  async 'b-generated-sample'() {
+    const ctx = new AudioContext(); const cap = makeCapture(ctx);
+    await initWithMaps(ctx); await registerGenerated();
+    R.registered = !!S.getSound('machine_test') && !!S.getSound('keysaw');
+    await preload(ctx, [{ s: 'machine_test' }]);
+    const tPrev = ctx.currentTime + 0.1;
+    S.superdough({ s: 'machine_test', gain: 0.9 }, tPrev, 0.4);
+    await sleep(700);
+    R.preview = cap.rmsWin(tPrev, tPrev + 0.4);
+    const tEval = ctx.currentTime;
+    const pat = await S.evaluate('setcpm(60)\n$: s("machine_test ~ ~ ~").gain(0.9)');
+    await sleep(1600); S.hush(); await sleep(200);
+    R.pattern = cap.rmsWin(tEval + 0.05, tEval + 0.6);
+    R.evalOk = !!pat;
+    R.pass = R.registered && R.preview.rms > 0.05 && R.pattern.rms > 0.05 &&
+             Math.abs(R.preview.peak - R.pattern.peak) / R.preview.peak < 0.35;
+  },
+
+  /* d: single song model -> program -> evaluate */
+  async 'd-song-to-program'() {
+    const ctx = new AudioContext(); const cap = makeCapture(ctx);
+    await initWithMaps(ctx); await registerGenerated();
+    await preload(ctx, [{ s: 'bd' }, { s: 'hh' }, { s: 'piano', note: 'c4' }]);
+    /* Minimal song model: layers of 16 steps/bar; a hit may carry a
+       sub-step offset (quantize OFF), expressed with .late() in cycles. */
+    const song = {
+      bpm: 120, bars: 1,
+      layers: [
+        { sound: 'bd', steps: [0, 4, 8, 12] },
+        { sound: 'hh', steps: [2, 6, 10, 14], offset: { 6: 0.5 } }, // half-step late
+        { chord: ['d4', 'f4', 'a4'], sound: 'piano', steps: [0] },
+      ],
+    };
+    function songToProgram(song) {
+      const lines = ['setcpm(' + song.bpm + '/4)'];
+      for (const layer of song.layers) {
+        const grid = Array(16).fill('~');
+        const lates = [];
+        for (const st of layer.steps) {
+          const off = (layer.offset && layer.offset[st]) || 0;
+          if (off) lates.push({ st, off }); else grid[st] = 'x';
+        }
+        const notes = layer.chord ? layer.chord.join(',') : null;
+        let line = '$: s("' + grid.map(g => g === 'x' ? layer.sound : '~').join(' ') + '")';
+        if (notes) line = '$: note("' + grid.map(g => g === 'x' ? '[' + notes + ']' : '~').join(' ') +
+                          '").s("' + layer.sound + '")';
+        lines.push(line + '.gain(0.8)');
+        for (const { st, off } of lates) {
+          // one event at step st, shifted by off steps = off/16 cycle
+          const g2 = Array(16).fill('~'); g2[st] = layer.sound;
+          lines.push('$: s("' + g2.join(' ') + '").gain(0.8).late(' + (off / 16) + ')');
+        }
+      }
+      return lines.join('\n');
+    }
+    const code = songToProgram(song);
+    R.code = code;
+    const ticks = [];
+    window.__tick = (h, t, cps) => ticks.push({ cycle: h.whole.begin.valueOf(), time: t, cps });
+    const pat = await S.evaluate(code +
+      '\n$: note("c5").gain(0).postgain(0)' +
+      '.onSchedule(function(hap,time,cps){globalThis.__tick(hap,time,cps)})');
+    R.evalOk = !!pat;
+    /* exact placement check via pattern query (no audio needed) */
+    const haps = pat.queryArc(0, 1).map(h => ({
+      begin: h.whole.begin.valueOf(),
+      s: h.value.s, note: h.value.note,
+    })).sort((a, b) => a.begin - b.begin);
+    R.haps = haps;
+    const begins = haps.map(h => Math.round(h.begin * 1000) / 1000);
+    R.hasBd0 = haps.some(h => h.s === 'bd' && Math.abs(h.begin - 0) < 1e-9);
+    R.hasLateHh = haps.some(h => h.s === 'hh' && Math.abs(h.begin - 6.5 / 16) < 1e-9);
+    R.chordNotes = haps.filter(h => h.s === 'piano').map(h => h.note).sort();
+    await sleep(2300);
+    R.ticks = ticks.length;
+    R.audio = cap.rmsWin(ctx.currentTime - 1.8, ctx.currentTime - 0.2);
+    S.hush(); await sleep(200);
+    R.pass = R.evalOk && R.hasBd0 && R.hasLateHh &&
+             JSON.stringify(R.chordNotes) === JSON.stringify(['a4', 'd4', 'f4']) &&
+             R.ticks >= 1 && R.audio.rms > 0.005;
+  },
+};
+
+(async () => {
+  try {
+    const fn = cases[R.case];
+    if (!fn) throw new Error('unknown case ' + R.case);
+    await fn();
+  } catch (e) {
+    R.error = String(e && e.stack || e).slice(0, 1000);
+    R.pass = false;
+  }
+  window.__done = true;
+})();
+</script>
